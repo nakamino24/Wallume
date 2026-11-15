@@ -26,6 +26,28 @@ COACH_SYSTEM = (
     "If asked for investment specifics, remind the user of risk and diversification. Be encouraging."
 )
 
+# Bounds on how much conversation history is sent to the LLM. Prevents token
+# overflow for long conversations without truncating recent context.
+MAX_HISTORY_MESSAGES = 20
+
+
+def _build_messages(system_msg: str, history: list[dict]) -> list[dict]:
+    """Build the Groq messages array from bounded persisted history.
+
+    History is already scoped by user_id and session_id in the repository
+    query, so cross-session and cross-user leakage is structurally prevented.
+    The history is sorted chronologically (oldest first) by the repository.
+    """
+    messages: list[dict] = [{"role": "system", "content": system_msg}]
+    # Take only the last N messages to bound token usage.
+    recent = history[-MAX_HISTORY_MESSAGES:]
+    for msg in recent:
+        role = msg.get("role", "")
+        text = msg.get("text", "")
+        if role in ("user", "assistant") and text:
+            messages.append({"role": role, "content": text})
+    return messages
+
 
 @router.post("/chat")
 async def coach_chat(payload: CoachChatRequest, authorization: Optional[str] = Header(None)):
@@ -33,13 +55,21 @@ async def coach_chat(payload: CoachChatRequest, authorization: Optional[str] = H
     if not settings.groq_api_key:
         raise HTTPException(500, "Groq API key not configured")
 
+    # Insert the current user message BEFORE fetching history so it appears
+    # in the messages array naturally (no duplication).
     await chat_repo.insert_one({
         "id": new_id("msg"), "user_id": u["owner_id"], "session_id": payload.session_id,
         "role": "user", "text": payload.message, "created_at": now_utc(),
     })
 
+    # Fetch the persisted conversation for THIS user and THIS session only.
+    # The repository query filters on both fields, structurally preventing
+    # cross-session and cross-user leakage.
+    history = await chat_repo.history(u["owner_id"], payload.session_id)
+
     ctx = await coach_svc.build_context(authorization)
     system_msg = COACH_SYSTEM + ("\n" + ctx if ctx else "")
+    messages = _build_messages(system_msg, history)
 
     async def generate():
         acc = ""
@@ -58,10 +88,7 @@ async def coach_chat(payload: CoachChatRequest, authorization: Optional[str] = H
                         "model": "openai/gpt-oss-120b",
                         "max_tokens": 1024,
                         "stream": True,
-                        "messages": [
-                            {"role": "system", "content": system_msg},
-                            {"role": "user", "content": payload.message},
-                        ],
+                        "messages": messages,
                     },
                 ) as resp:
                     if resp.status_code != 200:
