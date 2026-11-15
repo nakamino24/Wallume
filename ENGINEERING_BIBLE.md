@@ -78,4 +78,11 @@ API Layer (routes) → Service Layer (business logic) → Repository Layer (data
 | 2026-07 | Decimal128 for money | Float rounding errors in financial data |
 | 2026-07 | Soft delete | Data recovery, audit compliance |
 | 2026-07 | Expo Router | File-based routing, web support |
-| 2026-07 | Navy/Teal design system | Professional, not AI-generic |
+| 2026-11 | Emerald accent on charcoal base (no blues) | See `design_guidelines.json` — blue tones are banned |
+| 2026-11 | Splits: one transaction row per part sharing `split_group_id` | Budgets/reports/analytics keep reading flat rows; wallet debited once for the total |
+| 2026-11 | Tenancy: `get_current_user` resolves scope into `owner_id`; personal household id == owner user id | Pre-household accounts keep an identical scope — migration is a no-op |
+| 2026-11 | Receipts stored in GridFS | No new infrastructure vs S3; content-type allow-list, size cap enforced by reading cap+1 bytes |
+| 2026-11 | Recurring catch-up runs on app launch (not server cron) | Works offline, reliable enough, no scheduler infrastructure |
+| 2026-11 | Sentry optional by design (no DSN → no-op) | Local/CI never need an account; telemetry.ts redacts auth headers |
+| 2026-11 | CSV export built on-device | Matches the export screen's "nothing is uploaded" privacy copy |
+| 2026-11 | AI Coach sends bounded persisted history (last 20 msgs) | Multi-turn memory; isolation enforced at the repo query level |
