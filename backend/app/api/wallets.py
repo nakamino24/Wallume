@@ -99,14 +99,52 @@ async def update_wallet(wallet_id: str, payload: WalletUpdate, authorization: Op
 
 
 @router.delete("/{wallet_id}")
-async def delete_wallet(wallet_id: str, authorization: Optional[str] = Header(None)):
+async def delete_wallet(
+    wallet_id: str,
+    authorization: Optional[str] = Header(None),
+    x_client_mutation_id: Optional[str] = Header(None, alias="X-Client-Mutation-Id"),
+):
     u = await auth_service.get_current_user(authorization)
-    await wallets.delete_one({"id": wallet_id, "user_id": u["owner_id"]})
-    from app.repositories.repos import TransactionRepository
+    from app.repositories.repos import TransactionRepository, RecurringRepository
+    from app.api.transactions import _find_idempotency_result, _idempotency_fingerprint, run_in_txn
     tx_repo = TransactionRepository()
-    # Soft-delete all transactions where this wallet was source OR destination.
-    # Previously only wallet_id was covered, leaving transfer counter-legs
-    # (to_wallet_id) as orphaned records and destination balances inflated.
-    await tx_repo.delete_many({"user_id": u["owner_id"], "wallet_id": wallet_id})
-    await tx_repo.delete_many({"user_id": u["owner_id"], "to_wallet_id": wallet_id})
+    recurring_repo = RecurringRepository()
+    db = await get_database()
+
+    client_mid = x_client_mutation_id
+    fingerprint = _idempotency_fingerprint("DELETE /wallets", wallet_id, {})
+    if client_mid:
+        found, _ = await _find_idempotency_result(db, u["owner_id"], client_mid, fingerprint)
+        if found:
+            return {"success": True, "data": None}
+
+    async def txn(session):
+        existing = await wallets.find_one({"id": wallet_id, "user_id": u["owner_id"]}, session)
+        if not existing:
+            raise HTTPException(404, "Wallet not found")
+        await wallets.delete_one({"id": wallet_id, "user_id": u["owner_id"]}, session=session)
+        # Soft-delete all transactions where this wallet was source OR destination.
+        # Previously only wallet_id was covered, leaving transfer counter-legs
+        # (to_wallet_id) as orphaned records and destination balances inflated.
+        await tx_repo.delete_many({"user_id": u["owner_id"], "wallet_id": wallet_id}, session=session)
+        await tx_repo.delete_many({"user_id": u["owner_id"], "to_wallet_id": wallet_id}, session=session)
+        # An active recurring item whose wallet just vanished would skip
+        # silently forever ("wallet_not_found" every launch, no user signal).
+        # Deactivate it with the same commit so nothing dangles.
+        await recurring_repo.update_many(
+            {"user_id": u["owner_id"], "wallet_id": wallet_id, "active": {"$ne": False}},
+            {"$set": {"active": False}},
+            session=session,
+        )
+        if client_mid:
+            await db.idempotency.insert_one({
+                "user_id": u["owner_id"], "client_mutation_id": client_mid,
+                "operation": "DELETE /wallets", "resource_type": "wallet", "resource_id": wallet_id,
+                "fingerprint": fingerprint, "status": "completed", "result": None, "created_at": now_utc(),
+            }, session=session)
+
+    # The wallet, both transaction legs, the recurring deactivation and the
+    # replay record commit together — previously three bare writes could tear
+    # on a crash or race a concurrent transaction create into an orphaned leg.
+    await run_in_txn(txn)
     return {"success": True, "data": None}

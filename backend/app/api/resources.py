@@ -202,23 +202,37 @@ async def contribute_goal(
     amount = float(body.amount)
     if not math.isfinite(amount) or amount <= 0:
         raise HTTPException(400, "amount must be greater than 0")
-    existing = await goals_repo.find_one({"id": goal_id, "user_id": u["owner_id"]})
-    if not existing:
-        raise HTTPException(404, "Not found")
-    await goals_repo.update_one({"id": goal_id, "user_id": u["owner_id"]}, {"$inc": {"saved_amount": amount}})
-    g = await goals_repo.find_one({"id": goal_id, "user_id": u["owner_id"]})
-    payload = {"goal": g}
-    if x_client_mutation_id:
-        try:
+
+    async def txn(session):
+        g = await goals_repo.find_one({"id": goal_id, "user_id": u["owner_id"]}, session)
+        if not g:
+            raise HTTPException(404, "Not found")
+        await goals_repo.update_one(
+            {"id": goal_id, "user_id": u["owner_id"]},
+            {"$inc": {"saved_amount": amount}}, session=session,
+        )
+        updated = await goals_repo.find_one({"id": goal_id, "user_id": u["owner_id"]}, session)
+        payload = {"goal": updated}
+        if x_client_mutation_id:
+            # The replay record commits in the SAME transaction as the $inc:
+            # a concurrent retry with the same mutation id conflicts on the
+            # unique index, aborts, and its $inc rolls back with it — the
+            # previous check-then-inc-then-record order credited the goal
+            # twice and masked it as success.
             await db.idempotency.insert_one({
                 "user_id": u["owner_id"], "client_mutation_id": x_client_mutation_id,
                 "operation": "POST /goals/contribute", "resource_type": "goal", "resource_id": goal_id,
                 "fingerprint": fingerprint, "status": "completed", "result": payload, "created_at": now_utc(),
-            })
-        except DuplicateKeyError:
-            found, result = await _find_idempotency_result(db, u["owner_id"], x_client_mutation_id, fingerprint)
-            if found:
-                return {"success": True, "data": result}
+            }, session=session)
+        return payload
+
+    try:
+        payload = await run_in_txn(txn)
+    except DuplicateKeyError:
+        found, result = await _find_idempotency_result(db, u["owner_id"], x_client_mutation_id, fingerprint)
+        if found:
+            return {"success": True, "data": result}
+        raise
     return {"success": True, "data": payload}
 
 
@@ -504,6 +518,14 @@ async def delete_recurring(rec_id: str, authorization: Optional[str] = Header(No
     return {"success": True, "data": None}
 
 
+class ScheduleChanged(Exception):
+    """Raised when another racer already advanced the recurring schedule.
+
+    Not retried: the occurrence is legitimately already handled; the caller
+    should skip (catch-up) or surface a conflict (mark-paid).
+    """
+
+
 async def _apply_recurring_occurrence(u: dict, r: dict, occurrence_date: str, session) -> tuple[dict, str]:
     """Materialise one occurrence of a recurring item inside a session.
 
@@ -511,24 +533,31 @@ async def _apply_recurring_occurrence(u: dict, r: dict, occurrence_date: str, se
     catch-up of missed bills lands on the days they were due instead of
     bunching a month of charges onto the current day.
 
+    The schedule slot is claimed FIRST (conditional on the next_date the
+    caller read): the ledger row and balance only move when the claim wins.
+    A stale reader (second device, retried request) loses the claim and
+    posts nothing instead of double-debiting the wallet.
+
     Returns the created transaction document and the advanced next_date.
     """
+    next_date = advance_date(r["next_date"], r["frequency"])
+    claimed = await recurring_repo.claim_next_date(
+        u["owner_id"], r["id"], r["next_date"], next_date, session=session,
+    )
+    if not claimed:
+        raise ScheduleChanged()
     tx_doc = {
         "id": new_id("tx"), "user_id": u["owner_id"], "wallet_id": r["wallet_id"],
         "to_wallet_id": None, "type": r["type"], "amount": r["amount"], "category": r["category"],
-        # Canonical YYYY-MM-DD â€” full-ISO dates here were the original source of
+        # Canonical YYYY-MM-DD — full-ISO dates here were the original source of
         # the mixed-format ordering bug (migrated 2026-08-22); never regress it.
         "note": r.get("note") or f"{r['name']} (recurring)",
         "date": to_canonical_date(occurrence_date),
         "created_at": now_utc(),
     }
-    next_date = advance_date(r["next_date"], r["frequency"])
     delta = r["amount"] if r["type"] == "income" else -r["amount"]
     await tx_repo.insert_one(tx_doc, session)
     await wallets_repo.adjust_balance(r["wallet_id"], u["owner_id"], delta, session)
-    await recurring_repo.update_one(
-        {"id": r["id"], "user_id": u["owner_id"]}, {"$set": {"next_date": next_date}}, session=session,
-    )
     return tx_doc, next_date
 
 
@@ -558,25 +587,34 @@ async def mark_recurring_paid(
     wallet = await wallets_repo.find_one({"id": r["wallet_id"], "user_id": u["owner_id"]})
     if not wallet:
         raise HTTPException(400, "Wallet not found")
-    # Atomic: transaction + balance + next_date update together, or nothing.
-    # Previously 3 separate writes could leave a ghost tx with no balance change
-    # or a double-charge on retry if the last update failed.
-    async with await db.client.start_session() as session:
-        async with session.start_transaction():
-            tx_doc, next_date = await _apply_recurring_occurrence(
-                u, r, now_utc().isoformat(), session,
-            )
-            if x_client_mutation_id:
-                # The replay record must commit with the money so a retry can
-                # never observe a charged wallet without a replayable receipt.
-                await db.idempotency.insert_one({
-                    "user_id": u["owner_id"], "client_mutation_id": x_client_mutation_id,
-                    "operation": "POST /recurring/mark-paid", "resource_type": "recurring", "resource_id": rec_id,
-                    "fingerprint": fingerprint, "status": "completed",
-                    "result": {"recurring": {k: v for k, v in r.items() if k != "_id"},
-                               "transaction": {k: v for k, v in tx_doc.items() if k != "_id"}},
-                    "created_at": now_utc(),
-                }, session=session)
+
+    async def txn(session):
+        # Atomic: schedule claim + transaction + balance + replay record
+        # commit together, or nothing. The conditional claim makes a racing
+        # catch-up (or a second mark-paid tap on another device) lose
+        # instead of double-charging the wallet.
+        tx_doc, next_date = await _apply_recurring_occurrence(
+            u, r, now_utc().isoformat(), session,
+        )
+        if x_client_mutation_id:
+            # The replay record must commit with the money so a retry can
+            # never observe a charged wallet without a replayable receipt.
+            await db.idempotency.insert_one({
+                "user_id": u["owner_id"], "client_mutation_id": x_client_mutation_id,
+                "operation": "POST /recurring/mark-paid", "resource_type": "recurring", "resource_id": rec_id,
+                "fingerprint": fingerprint, "status": "completed",
+                "result": {"recurring": {k: v for k, v in r.items() if k != "_id"},
+                           "transaction": {k: v for k, v in tx_doc.items() if k != "_id"}},
+                "created_at": now_utc(),
+            }, session=session)
+        return tx_doc
+
+    try:
+        # run_in_txn retries transient aborts instead of surfacing them as
+        # opaque 500s under contention.
+        tx_doc = await run_in_txn(txn)
+    except ScheduleChanged:
+        raise HTTPException(409, "This occurrence was already posted — refresh and retry")
     updated = await recurring_repo.find_one({"id": rec_id, "user_id": u["owner_id"]})
     return {"success": True, "data": {"recurring": updated, "transaction": tx_doc}}
 
@@ -624,12 +662,18 @@ async def catch_up_recurring(
 
         posted_for_item = 0
         while scheduled and scheduled <= today and posted_for_item < max_per_item:
+            async def txn(session, item=r, occ=scheduled):
+                return await _apply_recurring_occurrence(u, item, occ, session)
+
             try:
-                async with await db.client.start_session() as session:
-                    async with session.start_transaction():
-                        tx_doc, next_date = await _apply_recurring_occurrence(
-                            u, r, scheduled, session,
-                        )
+                # run_in_txn retries transient aborts; the conditional
+                # schedule claim inside makes concurrent catch-ups post each
+                # occurrence exactly once.
+                tx_doc, next_date = await run_in_txn(txn)
+            except ScheduleChanged:
+                # Another device or request already posted this occurrence.
+                skipped.append({"id": r["id"], "reason": "already_posted"})
+                break
             except HTTPException:
                 raise
             except Exception as cause:  # pragma: no cover - defensive

@@ -260,7 +260,7 @@ class TransactionRepository(BaseRepository):
                            wallet_id: Optional[str] = None, limit: int = 100,
                            from_date: Optional[str] = None, to_date: Optional[str] = None,
                            search: Optional[str] = None, category: Optional[str] = None,
-                           offset: int = 0) -> list[dict]:
+                           offset: int = 0, session=None) -> list[dict]:
         clauses: list[dict] = [self._active_filter({"user_id": user_id})]
         if type_filter in {"income", "expense", "transfer"}:
             clauses.append({"type": type_filter})
@@ -299,7 +299,7 @@ class TransactionRepository(BaseRepository):
         # $and keeps independently-built $or clauses from overwriting each
         # other (wallet filter + text search both need $or).
         q = clauses[0] if len(clauses) == 1 else {"$and": clauses}
-        cursor = (await self._collection()).find(q, {"_id": 0}).sort([
+        cursor = (await self._collection()).find(q, {"_id": 0}, session=session).sort([
             ("date", -1), ("created_at", -1), ("id", -1)
         ])
         if offset > 0:
@@ -462,6 +462,26 @@ class AssetRepository(BaseRepository):
 class RecurringRepository(BaseRepository):
     def __init__(self) -> None:
         super().__init__("recurring")
+
+    async def claim_next_date(
+        self, user_id: str, rec_id: str, expected_next_date: Any, new_next_date: Any, session=None
+    ) -> bool:
+        """Atomically advance the schedule only if it still holds the expected
+        value.
+
+        The occurrence loop reads the item BEFORE its transaction starts, so a
+        concurrent catch-up (second device, retried request) can hold a stale
+        next_date. An unconditional write would let the stale writer overwrite
+        the winner's advance and post the same occurrence twice — a double
+        wallet debit. The conditional update makes exactly one racer win;
+        the loser aborts without posting.
+        """
+        result = await (await self._collection()).update_one(
+            self._active_filter({"user_id": user_id, "id": rec_id, "next_date": expected_next_date}),
+            {"$set": {"next_date": new_next_date}},
+            session=session,
+        )
+        return result.modified_count == 1
 
 
 class ChatMessageRepository(BaseRepository):

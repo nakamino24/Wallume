@@ -100,6 +100,10 @@ class BaseRepository:
             from app.utils.helpers import now_utc
             await coll.update_many(filter, {"$set": {"deleted_at": now_utc()}}, session=session)
 
+    async def update_many(self, filter: dict, update: dict, session=None) -> None:
+        await (await self._collection()).update_many(
+            filter, self._money_in_update(update), session=session)
+
     async def aggregate(self, pipeline: list[dict], session=None) -> list[dict]:
         docs = await (await self._collection()).aggregate(pipeline, session=session).to_list(5000)
         return self._money_out_list(docs)

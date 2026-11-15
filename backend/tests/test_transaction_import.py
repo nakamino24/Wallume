@@ -43,9 +43,15 @@ class _IdemCollection:
         return None
 
 
+class _LockCollection:
+    async def update_one(self, query, update, upsert=False, session=None):
+        return None
+
+
 class _FakeDB:
     client = _Client()
     idempotency = _IdemCollection()
+    import_locks = _LockCollection()
 
 
 def _setup(monkeypatch, existing=None):

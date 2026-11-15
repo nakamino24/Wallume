@@ -351,16 +351,12 @@ async def import_transactions(
     # Dedupe against what is already in the ledger for the same wallet and the
     # imported date span. Fetched per-batch rather than per-row to keep the
     # import O(1) round trips.
-    duplicates: list[dict] = []
-    accepted: list[dict] = []
-    if cleaned:
-        dates = sorted({c["date"] for c in cleaned})
-        existing = await txs.find_by_user(
-            u["owner_id"], None, payload.wallet_id, 5000, dates[0], dates[-1],
-        )
+    def _dedupe(existing: list[dict]) -> tuple[list[dict], list[dict]]:
         def _key(date: str, amount: float, merchant: str) -> tuple:
             return (date, round(float(amount), 2), (merchant or "").strip().lower())
         seen = {_key(e.get("date", ""), e.get("amount", 0), e.get("merchant", "")) for e in existing}
+        duplicates: list[dict] = []
+        accepted: list[dict] = []
         for c in cleaned:
             key = _key(c["date"], c["amount"], c["merchant"])
             if key in seen:
@@ -368,6 +364,14 @@ async def import_transactions(
                 continue
             seen.add(key)
             accepted.append(c)
+        return accepted, duplicates
+
+    dates = sorted({c["date"] for c in cleaned}) if cleaned else []
+    existing = (
+        await txs.find_by_user(u["owner_id"], None, payload.wallet_id, 5000, dates[0], dates[-1])
+        if cleaned else []
+    )
+    accepted, duplicates = _dedupe(existing)
 
     if payload.dry_run:
         return {"success": True, "data": {
@@ -380,46 +384,69 @@ async def import_transactions(
         }}
 
     currency = u.get("currency", "USD")
-    created: list[dict] = []
-    async with await db.client.start_session() as session:
-        async with session.start_transaction():
-            for c in accepted:
-                doc = {
-                    "id": new_id("tx"),
-                    "user_id": u["owner_id"],
-                    "wallet_id": payload.wallet_id,
-                    "to_wallet_id": None,
-                    "type": c["type"],
-                    "amount": c["amount"],
-                    "category": c["category"],
-                    "merchant": c["merchant"],
-                    "note": c["note"] or c["merchant"],
-                    "date": c["date"],
-                    "currency": currency,
-                    "created_at": now_utc(),
-                }
-                wallet_amount, _ = await _apply_effect(
-                    u["owner_id"], payload.wallet_id, None, c["type"],
-                    c["amount"], session, reverse=False, tx_currency=currency,
-                )
-                doc["wallet_amount"] = float(wallet_amount)
-                await txs.insert_one(doc, session)
-                created.append({k: v for k, v in doc.items() if k != "_id"})
-            result = {
-                "imported": len(created),
-                "transactions": created,
-                "duplicates": duplicates,
-                "duplicate_count": len(duplicates),
-                "errors": errors,
+
+    async def txn(session):
+        # Serialize concurrent imports of the same statement: the lock
+        # document is a single conflict point, so a racing import (double
+        # upload, retried request without a mutation id) aborts instead of
+        # double-applying the whole statement's balance effect.
+        await db.import_locks.update_one(
+            {"user_id": u["owner_id"], "wallet_id": payload.wallet_id},
+            {"$set": {"last_import_at": now_utc()}},
+            upsert=True, session=session,
+        )
+        # The duplicate scan MUST see the committed ledger inside this
+        # transaction: the pre-txn scan above is advisory only, and a stale
+        # one would accept rows another import already posted.
+        in_txn_existing = (
+            await txs.find_by_user(u["owner_id"], None, payload.wallet_id, 5000, dates[0], dates[-1], session=session)
+            if cleaned else []
+        )
+        accepted, duplicates = _dedupe(in_txn_existing)
+
+        created: list[dict] = []
+        for c in accepted:
+            doc = {
+                "id": new_id("tx"),
+                "user_id": u["owner_id"],
+                "wallet_id": payload.wallet_id,
+                "to_wallet_id": None,
+                "type": c["type"],
+                "amount": c["amount"],
+                "category": c["category"],
+                "merchant": c["merchant"],
+                "note": c["note"] or c["merchant"],
+                "date": c["date"],
+                "currency": currency,
+                "created_at": now_utc(),
             }
-            if client_mid:
-                await db.idempotency.insert_one({
-                    "user_id": u["owner_id"], "client_mutation_id": client_mid,
-                    "operation": "POST /transactions/import", "resource_type": "transaction",
-                    "resource_id": payload.wallet_id,
-                    "fingerprint": fingerprint, "status": "completed", "result": result,
-                    "created_at": now_utc(),
-                }, session=session)
+            wallet_amount, _ = await _apply_effect(
+                u["owner_id"], payload.wallet_id, None, c["type"],
+                c["amount"], session, reverse=False, tx_currency=currency,
+            )
+            doc["wallet_amount"] = float(wallet_amount)
+            await txs.insert_one(doc, session)
+            created.append({k: v for k, v in doc.items() if k != "_id"})
+        result = {
+            "imported": len(created),
+            "transactions": created,
+            "duplicates": duplicates,
+            "duplicate_count": len(duplicates),
+            "errors": errors,
+        }
+        if client_mid:
+            await db.idempotency.insert_one({
+                "user_id": u["owner_id"], "client_mutation_id": client_mid,
+                "operation": "POST /transactions/import", "resource_type": "transaction",
+                "resource_id": payload.wallet_id,
+                "fingerprint": fingerprint, "status": "completed", "result": result,
+                "created_at": now_utc(),
+            }, session=session)
+        return result
+
+    # run_in_txn retries transient aborts (including the deliberate lock
+    # conflict above) instead of surfacing them as opaque 500s.
+    result = await run_in_txn(txn)
 
     return {"success": True, "data": result}
 

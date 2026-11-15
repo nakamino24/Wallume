@@ -38,7 +38,7 @@ class _FakeCollection:
         self.recorder = {}
         self.count_query = None
 
-    def find(self, query, projection):
+    def find(self, query, projection, session=None):
         self.recorder["query"] = query
         return _FakeCursor(self.recorder)
 

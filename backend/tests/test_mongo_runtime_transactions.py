@@ -396,3 +396,107 @@ class MongoRuntimeTransactions(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.db.wallets.find_one({"id": "a"}))["balance"], 800_000)
         self.assertEqual((await self.db.wallets.find_one({"id": "b"}))["balance"], 700_000)
         self.assertEqual(await self._counts(), (1, 1))
+"""Real-Mongo concurrency checks for money mutations.
+
+Run with the rest of test_mongo_runtime_transactions (requires a transaction-
+capable Mongo). These tests exist because the races they pin CANNOT be
+reproduced with in-memory mocks: they depend on MongoDB's snapshot isolation
+and write-write conflict detection across two concurrent transactions.
+
+Pinned invariants:
+- two concurrent recurring catch-ups post each occurrence exactly once;
+- two concurrent goal contributions with the same mutation id credit once.
+"""
+import asyncio
+import unittest
+import uuid
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock, patch
+
+from pymongo import ASCENDING
+
+from app.core.config import settings
+
+
+class RecurringAndContributeRaces(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        from motor.motor_asyncio import AsyncIOMotorClient
+        self.client = AsyncIOMotorClient(settings.mongo_url, serverSelectionTimeoutMS=10_000)
+        hello = await self.client.admin.command("hello")
+        self.assertTrue(hello.get("setName") or hello.get("msg") == "isdbgrid", "Mongo topology does not support transactions")
+        self.db = self.client[f"wallume_race_{uuid.uuid4().hex[:20]}"]
+        await self.db.idempotency.create_index(
+            [("user_id", ASCENDING), ("client_mutation_id", ASCENDING)], unique=True)
+
+    async def asyncTearDown(self):
+        await self.client.drop_database(self.db.name)
+        self.client.close()
+
+    def _patches(self):
+        return (
+            patch("app.database.mongo.get_database", new_callable=AsyncMock, return_value=self.db),
+            patch("app.repositories.base.get_database", new_callable=AsyncMock, return_value=self.db),
+            patch("app.api.transactions.get_database", new_callable=AsyncMock, return_value=self.db),
+            patch("app.api.resources.get_database", new_callable=AsyncMock, return_value=self.db),
+            patch("app.api.resources.auth_service.get_current_user",
+                  new_callable=AsyncMock,
+                  return_value={"user_id": "u1", "owner_id": "u1", "currency": "IDR"}),
+        )
+
+    async def test_two_concurrent_catchups_post_each_occurrence_exactly_once(self):
+        from app.api.resources import catch_up_recurring
+
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        await self.db.wallets.insert_one({"id": "w1", "user_id": "u1", "balance": 1000, "deleted_at": None})
+        await self.db.recurring.insert_one({
+            "id": "rec1", "user_id": "u1", "wallet_id": "w1", "type": "expense",
+            "amount": 100, "category": "Bills", "frequency": "monthly",
+            "next_date": today, "active": True, "name": "Rent", "deleted_at": None,
+        })
+
+        patches = self._patches()
+        with patches[0], patches[1], patches[2], patches[3], patches[4]:
+            results = await asyncio.gather(
+                catch_up_recurring("Bearer a", 12),
+                catch_up_recurring("Bearer b", 12),
+            )
+
+        posted_count = sum(r["data"]["count"] for r in results)
+        self.assertEqual(posted_count, 1, "the same occurrence was posted twice")
+
+        ledger = await self.db.transactions.count_documents({"user_id": "u1"})
+        self.assertEqual(ledger, 1)
+
+        wallet = await self.db.wallets.find_one({"id": "w1"})
+        self.assertEqual(float(wallet["balance"]), 900.0, "wallet was debited more than once")
+
+        item = await self.db.recurring.find_one({"id": "rec1"})
+        self.assertNotEqual(item["next_date"], today, "schedule did not advance")
+
+    async def test_concurrent_contributions_with_the_same_mutation_id_credit_once(self):
+        from app.api.resources import contribute_goal
+        from app.schemas.models import GoalContribute
+
+        await self.db.goals.insert_one({
+            "id": "g1", "user_id": "u1", "name": "Emergency fund",
+            "target_amount": 1000, "saved_amount": 0, "deleted_at": None,
+        })
+
+        patches = self._patches()
+        with patches[0], patches[1], patches[2], patches[3], patches[4]:
+            results = await asyncio.gather(
+                contribute_goal("g1", GoalContribute(amount=50), "Bearer a", "mut-race-1"),
+                contribute_goal("g1", GoalContribute(amount=50), "Bearer a", "mut-race-1"),
+            )
+
+        goal = await self.db.goals.find_one({"id": "g1"})
+        self.assertEqual(
+            float(goal["saved_amount"]), 50.0,
+            "a retried mutation id double-credited the goal",
+        )
+        # Both requests return the same recorded result (idempotent replay).
+        self.assertEqual(
+            results[0]["data"]["goal"]["saved_amount"],
+            results[1]["data"]["goal"]["saved_amount"],
+        )
+
