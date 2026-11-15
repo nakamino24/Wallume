@@ -1,12 +1,12 @@
-import React from 'react';
+﻿import React from 'react';
 import { isWidgetSupported } from './expo-env';
-import type { NetWorthWidgetData } from './NetWorthWidged';
+import type { NetWorthWidgetData } from './NetWorthWidget';
 
 const WIDGET_NAME = 'NetWorth';
 
 // Force the home-screen widget to re-render with fresh data. Android only
 // auto-updates widgets every 30 minutes (platform minimum), so we call this
-// from the app whenever the user sees fresh financial data — making the widget
+// from the app whenever the user sees fresh financial data â€” making the widget
 // sync immediately instead of waiting for the next periodic update or a resize.
 //
 // Everything that pulls in react-native-android-widget is required LAZILY inside
@@ -20,7 +20,7 @@ export async function refreshNetWorthWidget(): Promise<void> {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { requestWidgetUpdate } = require('react-native-android-widget');
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { NetWorthWidget } = require('./NetWorthWidged');
+    const { NetWorthWidget } = require('./NetWorthWidget');
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { fetchWidgetData, widgetIsLarge } = require('./widget-task-handler');
     const data: NetWorthWidgetData = await fetchWidgetData();
@@ -30,6 +30,6 @@ export async function refreshNetWorthWidget(): Promise<void> {
         React.createElement(NetWorthWidget, { data, large: widgetIsLarge(widgetInfo?.height) }),
     });
   } catch {
-    // no widget on home screen, or refresh failed — silent
+    // no widget on home screen, or refresh failed â€” silent
   }
 }
