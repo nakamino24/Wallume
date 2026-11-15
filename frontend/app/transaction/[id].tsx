@@ -56,7 +56,7 @@ export default function EditTransaction() {
 
   // Split awareness: the list passes one part's params, but the whole group
   // must be editable as a unit. If the API confirms a group, the form switches
-  // to split mode â€” category/amount/wallet/type become read-only and a group
+  // to split mode — category/amount/wallet/type become read-only and a group
   // editor takes over (the backend enforces the same rules).
   const [splitInfo, setSplitInfo] = useState<{ total: number } | null>(null);
   const [splitParts, setSplitParts] = useState<{ key: string; category: string; amount: string }[]>([]);
@@ -75,7 +75,7 @@ export default function EditTransaction() {
           amount: String(part.amount),
         })));
       } catch {
-        // Not a split (or fetch failed) â€” normal single-transaction editing.
+        // Not a split (or fetch failed) — normal single-transaction editing.
       }
     })();
     return () => { cancelled = true; };
@@ -155,7 +155,9 @@ export default function EditTransaction() {
               ))}
             </View>}
 
-            {/* Amount */}
+            {/* Amount — hidden in split mode; the total is fixed by the group
+                and per-part amounts are edited in the SplitEditor below. */}
+            {!splitInfo && (
             <View style={{ alignSelf: 'stretch', marginBottom: spacing.xl }}>
               <MoneyInput
                 testID="edit-tx-amount"
@@ -168,17 +170,22 @@ export default function EditTransaction() {
                 placeholder="0"
               />
             </View>
+            )}
 
             {/* Date */}
             <DateField testID="edit-tx-date" label={t('transaction.date')} value={date} onChange={setDate} />
 
-            {/* Category */}
-            <CategorySelector type={type} value={category} onChange={setCategory} testID="edit-tx" />
+            {/* Category — hidden in split mode; per-part categories live in
+                the SplitEditor. */}
+            {!splitInfo && <CategorySelector type={type} value={category} onChange={setCategory} testID="edit-tx" />}
 
             {/* Merchant */}
             <Input testID="edit-tx-merchant" label="Merchant (optional)" value={merchant} onChangeText={setMerchant} placeholder="e.g. Starbucks, Grab" />
 
-            {/* Wallet */}
+            {/* Wallet — hidden in split mode; the group's wallet is fixed and
+                the backend rejects wallet changes on split parts. */}
+            {!splitInfo && (
+            <>
             <Label style={{ marginTop: spacing.md }}>{t(type === 'transfer' ? 'transaction.wallet.from' : 'transaction.wallet')}</Label>
             {walletsLoading ? (
               <View style={{ paddingVertical: spacing.md, alignItems: 'center' }}>
@@ -200,8 +207,10 @@ export default function EditTransaction() {
                 ))}
               </ScrollView>
             )}
+            </>
+            )}
 
-            {type === 'transfer' && (
+            {type === 'transfer' && !splitInfo && (
               <>
                 <Label style={{ marginTop: spacing.md }}>{t('transaction.wallet.to')}</Label>
                 {walletsLoading ? (

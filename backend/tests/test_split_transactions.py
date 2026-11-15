@@ -21,6 +21,7 @@ from pydantic import ValidationError
 
 sys.path.insert(0, "D:/Wallume/backend")
 
+from fastapi import HTTPException
 from app.api import transactions as api
 from app.schemas.models import TransactionCreate, TransactionSplitPart
 
@@ -239,3 +240,112 @@ def test_split_parts_only_allow_metadata_edits(monkeypatch):
     assert "amount" not in written
     # ...but metadata still edits.
     assert written["note"] == "kept"
+
+
+# --- whole-group PATCH /{tx_id}/splits ------------------------------------
+#
+# The SplitEditor edits the group as a unit: it sends a full replacement
+# parts list. The endpoint must enforce the same invariants create does â€”
+# same part count, amounts still summing to split_total, every amount
+# positive â€” and must NOT touch the wallet (this is relabeling money that
+# already moved, not moving it).
+
+def _group_setup(monkeypatch):
+    """Common mocks for the group-update endpoint."""
+    monkeypatch.setattr(api.auth_service, "get_current_user",
+                        AsyncMock(return_value={"user_id": "u1", "owner_id": "u1", "currency": "IDR"}))
+    monkeypatch.setattr(api, "get_database", AsyncMock(return_value=_FakeDB()))
+    adjust = AsyncMock()
+    monkeypatch.setattr(api.wallets, "adjust_balance", adjust)
+
+    group = [
+        {"id": "tx1", "user_id": "u1", "wallet_id": "w1", "type": "expense",
+         "amount": 60.0, "currency": "IDR", "split_group_id": "spl1",
+         "split_total": 100.0, "split_index": 0, "category": "Food",
+         "wallet_amount": 60.0},
+        {"id": "tx2", "user_id": "u1", "wallet_id": "w1", "type": "expense",
+         "amount": 40.0, "currency": "IDR", "split_group_id": "spl1",
+         "split_total": 100.0, "split_index": 1, "category": "Household",
+         "wallet_amount": 40.0},
+    ]
+    monkeypatch.setattr(api.txs, "find_one", AsyncMock(return_value=group[0]))
+    monkeypatch.setattr(api.txs, "find_by_user", AsyncMock(return_value=list(group)))
+    update = AsyncMock()
+    monkeypatch.setattr(api.txs, "update_one", update)
+    return update, adjust
+
+
+def _parts(*pairs):
+    return [{"category": c, "amount": a} for c, a in pairs]
+
+
+def test_group_patch_relabels_parts_and_keeps_the_total(monkeypatch):
+    update, adjust = _group_setup(monkeypatch)
+
+    asyncio.run(api.update_transaction_splits(
+        "tx1", {"parts": _parts(("Transport", 60), ("Food", 40))}, "Bearer t", None))
+
+    # Two updates, one per part, matched by split_index order.
+    assert update.await_count == 2
+    first = update.await_args_list[0].args[1]["$set"]
+    second = update.await_args_list[1].args[1]["$set"]
+    assert first == {"category": "Transport", "amount": 60.0, "note": ""}
+    assert second == {"category": "Food", "amount": 40.0, "note": ""}
+    # The wallet is NOT touched â€” the money already moved at create time.
+    adjust.assert_not_awaited()
+
+
+def test_group_patch_rejects_a_sum_that_does_not_match_the_total(monkeypatch):
+    _group_setup(monkeypatch)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(api.update_transaction_splits(
+            "tx1", {"parts": _parts(("Food", 50), ("Household", 40))}, "Bearer t", None))
+    assert "sum to the split total" in str(exc.value)
+
+
+def test_group_patch_rejects_a_part_count_change(monkeypatch):
+    _group_setup(monkeypatch)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(api.update_transaction_splits(
+            "tx1", {"parts": _parts(("Food", 60), ("Household", 30), ("Other", 10))}, "Bearer t", None))
+    assert "Expected 2 parts" in str(exc.value)
+
+
+def test_group_patch_rejects_zero_and_negative_amounts(monkeypatch):
+    _group_setup(monkeypatch)
+    for bad in (0, -10):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(api.update_transaction_splits(
+                "tx1", {"parts": _parts(("Food", bad), ("Household", 100 - bad))}, "Bearer t", None))
+        assert "greater than 0" in str(exc.value)
+
+
+def test_group_patch_rejects_non_numeric_amounts(monkeypatch):
+    _group_setup(monkeypatch)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(api.update_transaction_splits(
+            "tx1", {"parts": _parts(("Food", "abc"), ("Household", 100))}, "Bearer t", None))
+    assert "numeric amount" in str(exc.value)
+
+
+def test_group_patch_rejects_a_non_split_transaction(monkeypatch):
+    monkeypatch.setattr(api.auth_service, "get_current_user",
+                        AsyncMock(return_value={"user_id": "u1", "owner_id": "u1", "currency": "IDR"}))
+    monkeypatch.setattr(api, "get_database", AsyncMock(return_value=_FakeDB()))
+    monkeypatch.setattr(api.txs, "find_one", AsyncMock(return_value={
+        "id": "tx9", "user_id": "u1", "type": "expense", "amount": 50.0,
+    }))
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(api.update_transaction_splits(
+            "tx9", {"parts": _parts(("Food", 50))}, "Bearer t", None))
+    assert "not part of a split" in str(exc.value)
+
+
+def test_group_patch_scopes_to_the_owner(monkeypatch):
+    update, _ = _group_setup(monkeypatch)
+    asyncio.run(api.update_transaction_splits(
+        "tx1", {"parts": _parts(("Food", 60), ("Household", 40))}, "Bearer t", None))
+    # Every DB write is scoped to the owner.
+    for call in update.await_args_list:
+        assert call.args[0]["user_id"] == "u1"
+
