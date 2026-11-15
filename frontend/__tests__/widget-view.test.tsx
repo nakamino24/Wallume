@@ -13,7 +13,7 @@ jest.mock('react-native-android-widget', () => {
   };
 });
 
-import { NetWorthWidget, WIDGET_EYE_ICON, WIDGET_EYE_OFF_ICON } from '@/src/widgets/NetWorthWidged';
+import { NetWorthWidget, WIDGET_EYE_ICON, WIDGET_EYE_OFF_ICON } from '@/src/widgets/NetWorthWidget';
 
 describe('Wallume widget view', () => {
   const data = { balance: 'Rp12.450.000', income: 'Rp4,5 jt', expense: 'Rp2,1 jt', cashFlow: 'Rp2,4 jt', healthScore: 78, updatedAt: '09:41' } as any;

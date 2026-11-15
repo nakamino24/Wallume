@@ -1,7 +1,7 @@
 {
-  "app_name": "Matrix Finance",
-  "personality": "1 iOS-Native Clean with 6 Glass / Luxe DARK surfaces",
-  "personality_one_liner": "A deeply cinematic, minimal, and premium financial command center combining Apple Wallet's frosted elegance with Notion's fast, clean utility.",
+  "app_name": "Wallume",
+  "personality": "Clean dark fintech with emerald accent and warm neutrals",
+  "personality_one_liner": "A fast, trustworthy personal finance tracker with a dark-first design, clear hierarchy, and genuine local relevance (Rupiah formatting, Indonesian holidays, EN/ID locale).",
   "color": {
     "light": {
       "surface": "#F6F6F6",
@@ -61,8 +61,8 @@
     }
   },
   "typography": {
-    "displayFontFamily": "Space Grotesk",
-    "textFontFamily": "Plus Jakarta Sans",
+    "displayFontFamily": "Inter",
+    "textFontFamily": "Inter",
     "scale": {
       "sm": 12,
       "base": 14,
@@ -91,7 +91,7 @@
   },
   "shadow_tier": 1,
   "navigation": "bottom_tabs",
-  "icon_set": "Phosphor",
+  "icon_set": "Ionicons",
   "glassmorphism": {
     "enabled": true,
     "do's": [
@@ -113,8 +113,8 @@
       "android": "expo-blur",
       "low_end_android_fallback": "solid surfaceSecondary"
     },
-    "image": "expo-image",
-    "blur": "expo-blur",
+    "image": null,
+    "blur": null,
     "bottom_sheet": "@gorhom/bottom-sheet",
     "animation": "react-native-reanimated",
     "gesture": "react-native-gesture-handler"
@@ -152,7 +152,7 @@
     },
     {
       "name": "AI Coach",
-      "purpose": "Claude-powered chat interface providing personalized financial advice.",
+      "purpose": "Groq-powered (openai/gpt-oss-120b) chat interface providing personalized financial advice with multi-turn conversation history.",
       "states": {
         "loading": "Subtle typing indicator...",
         "empty": "Suggested starting prompts in minimal pill buttons.",
@@ -193,11 +193,9 @@
   },
   "instructions_to_main_agent": [
     "Strictly follow the color guidelines. Indigo, Violet, Purple, and all forms of Blue are strictly banned. Use the provided Emerald/Moss green accent against the deep charcoal/black base.",
-    "Emphasize the 'Glass / Luxe DARK' and 'iOS-Native Clean' hybrid aesthetic. Ensure that frosted glass elements are overlaid correctly over scrolling content or images, applying the gradient scrim pattern required for image text readability.",
-    "Implement the 'Apple Wallet' layout accurately in the Wallets tab: stack cards elegantly with generous lg radii.",
-    "For typography, use Space Grotesk for primary balances, numbers, and key display elements. Use Plus Jakarta Sans for the remainder of the UI labels, buttons, and body text. Do not bold fonts past weight 500.",
+    "Use Inter (via @expo-google-fonts/inter) for all text. Display weights for balances and key numbers, regular/medium for body text.",
+    "Use Ionicons from @expo/vector-icons for all icons.",
     "Ensure safe area is respected on all screen roots, and touch targets are a minimum of 44x44pt.",
-    "Apply the required loading, empty, and error states for each screen.",
-    "Use Phosphor icons with consistent weights."
+    "Apply the required loading, empty, and error states for each screen."
   ]
 }

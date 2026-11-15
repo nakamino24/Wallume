@@ -1,6 +1,6 @@
-import React from 'react';
+﻿import React from 'react';
 import type { WidgetTaskHandlerProps } from 'react-native-android-widget';
-import { NetWorthWidget, NetWorthWidgetData } from './NetWorthWidged';
+import { NetWorthWidget, NetWorthWidgetData } from './NetWorthWidget';
 import { getToken } from '@/src/api/client';
 import { currencySymbol, formatMoney } from '@/src/theme/tokens';
 import { initLocale } from '@/src/lib/i18n';
@@ -9,7 +9,7 @@ import { storage } from '@/src/utils/storage';
 const BASE = process.env.EXPO_PUBLIC_BACKEND_URL;
 export const WIDGET_BALANCE_VISIBILITY_KEY = 'wallume.widget.showBalance';
 
-// 3x2 ≈ ~140dp tall, 6x4 ≈ ~280dp tall. Anything taller than this is the large variant.
+// 3x2 â‰ˆ ~140dp tall, 6x4 â‰ˆ ~280dp tall. Anything taller than this is the large variant.
 export const LARGE_HEIGHT_DP = 170;
 
 export function widgetIsLarge(height?: number): boolean {
@@ -40,7 +40,7 @@ export async function fetchWidgetData(): Promise<NetWorthWidgetData> {
     const showBalances = await storage.getItem<boolean | null>(WIDGET_BALANCE_VISIBILITY_KEY, null);
     const isVisible = showBalances === true;
     const mask = (cur: string) => {
-      return `${currencySymbol(cur)}${cur === 'IDR' ? '•••••••' : '••••••'}`;
+      return `${currencySymbol(cur)}${cur === 'IDR' ? '\u2022\u2022\u2022\u2022\u2022\u2022\u2022' : '\u2022\u2022\u2022\u2022\u2022\u2022'}`;
     };
     const timeStr = now.toLocaleTimeString(locale === 'id' ? 'id-ID' : 'en-US', { hour: '2-digit', minute: '2-digit' });
     const updatedAt = locale === 'id' ? `Diperbarui ${timeStr}` : `Updated ${timeStr}`;
@@ -56,7 +56,7 @@ export async function fetchWidgetData(): Promise<NetWorthWidgetData> {
       isBalanceVisible: isVisible,
     };
   } catch {
-    return { signedOut: false, balance: '—', income: '', expense: '', cashFlow: '', healthScore: 0, updatedAt: 'offline', isBalanceVisible: false };
+    return { signedOut: false, balance: '\u2014', income: '', expense: '', cashFlow: '', healthScore: 0, updatedAt: 'offline', isBalanceVisible: false };
   }
 }
 
