@@ -1,4 +1,7 @@
-from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+import math
+import re
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StrictFloat, field_validator, model_validator
 from typing import Literal, Optional
 
 
@@ -66,6 +69,48 @@ class WalletCreate(BaseModel):
     color: Optional[str] = None
     icon: Optional[str] = None
     client_mutation_id: Optional[str] = None
+
+
+class WalletUpdate(BaseModel):
+    """Typed PATCH body for wallets.
+
+    Previously the endpoint accepted an untyped dict, so a string balance
+    ("12.50") or a bogus type persisted verbatim — and the next
+    adjust_balance ($inc Decimal128 onto a string) failed, bricking every
+    later transaction on that wallet. Mirrors the create-side enum.
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    name: Optional[str] = None
+    type: Optional[Literal["cash", "bank", "credit_card", "e_wallet", "savings", "investment"]] = None
+    # Strict: "12.50" as a string must be rejected, not coerced — a string
+    # balance would poison the Decimal128 invariant and brick the wallet.
+    balance: Optional[StrictFloat] = None
+    currency: Optional[str] = None
+    color: Optional[str] = None
+    icon: Optional[str] = None
+
+    @field_validator("name")
+    @classmethod
+    def _name_not_blank(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and not v.strip():
+            raise ValueError("name must not be blank")
+        return v.strip()[:80] if v is not None else v
+
+    @field_validator("balance")
+    @classmethod
+    def _balance_finite(cls, v: Optional[float]) -> Optional[float]:
+        # Credit cards legitimately go negative; NaN/inf do not.
+        if v is not None and not math.isfinite(v):
+            raise ValueError("balance must be a finite number")
+        return v
+
+    @field_validator("currency")
+    @classmethod
+    def _currency_shape(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and (not re.fullmatch(r"[A-Za-z]{3}", v.strip() or "")):
+            raise ValueError("currency must be a 3-letter code")
+        return v.strip().upper() if v is not None else v
 
 # --- Transaction ---
 class TransactionSplitPart(BaseModel):

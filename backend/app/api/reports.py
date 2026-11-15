@@ -33,7 +33,10 @@ async def report_summary(
 
     next_day = (datetime.strptime(to_date, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
     user = await auth_service.get_current_user(authorization)
-    summary = await txs.aggregate_report_summary(user["user_id"], from_date, next_day)
+    # Every other read uses the tenancy scope; this endpoint is a member of
+    # the shared ledger and must agree, otherwise a household member's
+    # reports silently come back empty.
+    summary = await txs.aggregate_report_summary(user["owner_id"], from_date, next_day)
     return {
         "success": True,
         "data": {"from_date": from_date, "to_date": to_date, **summary},

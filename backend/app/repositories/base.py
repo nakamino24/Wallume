@@ -9,7 +9,11 @@ from app.utils.money import to_decimal128, from_decimal128, convert_doc_decimals
 MONEY_FIELDS = {"balance", "amount", "converted_balance", "target_amount", "saved_amount",
                 "total_budget", "principal", "remaining", "interest_rate", "monthly_payment",
                 "avg_cost", "current_price", "face_value", "coupon_rate", "purchase_price",
-                "current_value", "value"}
+                "current_value", "value",
+                # Per-leg applied amounts and the split total: reversal math
+                # sums these, so they must carry the same precision as the
+                # balances they reconcile against.
+                "wallet_amount", "to_wallet_amount", "split_total"}
 
 
 class BaseRepository:
@@ -73,7 +77,12 @@ class BaseRepository:
         await (await self._collection()).insert_one(self._money_in(doc), session=session)
 
     async def update_one(self, filter: dict, update: dict, upsert: bool = False, session=None) -> None:
-        await (await self._collection()).update_one(filter, self._money_in_update(update), upsert=upsert, session=session)
+        # Active-only: a PATCH must never mutate a soft-deleted record and
+        # report success (money moving on deleted wallets, edits on deleted
+        # transactions). Callers that must touch deleted docs use the raw
+        # collection explicitly.
+        await (await self._collection()).update_one(
+            self._active_filter(filter), self._money_in_update(update), upsert=upsert, session=session)
 
     async def delete_one(self, filter: dict, hard: bool = False, session=None) -> None:
         coll = await self._collection()

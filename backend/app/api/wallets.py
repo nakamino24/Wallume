@@ -5,7 +5,7 @@ import hashlib
 import json
 from typing import Any, Optional
 from fastapi import APIRouter, Header, HTTPException
-from app.schemas.models import WalletCreate
+from app.schemas.models import WalletCreate, WalletUpdate
 from app.repositories.repos import WalletRepository
 from app.services.auth_service import AuthService
 from app.services.domain_services import FxService
@@ -57,17 +57,22 @@ async def create_wallet(payload: WalletCreate, authorization: Optional[str] = He
     doc = {"id": new_id("wal"), "user_id": u["owner_id"], **payload_data, "created_at": now_utc()}
     if client_mid and not doc.get("client_mutation_id"):
         doc["client_mutation_id"] = client_mid
+
+    async def txn(session):
+        await wallets.insert_one(doc, session=session)
+        result = {"wallet": {k: v for k, v in doc.items() if k != "_id"}}
+        if client_mid:
+            await db.idempotency.insert_one({
+                "user_id": u["owner_id"], "client_mutation_id": client_mid,
+                "operation": "POST /wallets", "resource_type": "wallet", "resource_id": doc["id"],
+                "fingerprint": fingerprint, "status": "completed", "result": result, "created_at": now_utc(),
+            }, session=session)
+        return result
+
     try:
-        async with await db.client.start_session() as session:
-            async with session.start_transaction():
-                await wallets.insert_one(doc, session=session)
-                result = {"wallet": {k: v for k, v in doc.items() if k != "_id"}}
-                if client_mid:
-                    await db.idempotency.insert_one({
-                        "user_id": u["owner_id"], "client_mutation_id": client_mid,
-                        "operation": "POST /wallets", "resource_type": "wallet", "resource_id": doc["id"],
-                        "fingerprint": fingerprint, "status": "completed", "result": result, "created_at": now_utc(),
-                    }, session=session)
+        # run_in_txn retries transient aborts (WriteConflict) instead of
+        # surfacing them as opaque 500s under contention.
+        result = await run_in_txn(txn)
     except DuplicateKeyError:
         if client_mid:
             record = await db.idempotency.find_one({"user_id": u["owner_id"], "client_mutation_id": client_mid})
@@ -80,10 +85,15 @@ async def create_wallet(payload: WalletCreate, authorization: Optional[str] = He
 
 
 @router.patch("/{wallet_id}")
-async def update_wallet(wallet_id: str, body: dict[str, Any], authorization: Optional[str] = Header(None)):
+async def update_wallet(wallet_id: str, payload: WalletUpdate, authorization: Optional[str] = Header(None)):
     u = await auth_service.get_current_user(authorization)
-    allowed = {k: v for k, v in body.items() if k in {"name", "type", "balance", "currency", "color", "icon"}}
-    await wallets.update_one({"id": wallet_id, "user_id": u["owner_id"]}, {"$set": allowed})
+    # A missing wallet must 404, not silently succeed on nothing.
+    existing = await wallets.find_one({"id": wallet_id, "user_id": u["owner_id"]})
+    if not existing:
+        raise HTTPException(404, "Wallet not found")
+    allowed = {k: v for k, v in payload.model_dump().items() if v is not None}
+    if allowed:
+        await wallets.update_one({"id": wallet_id, "user_id": u["owner_id"]}, {"$set": allowed})
     w = await wallets.find_one({"id": wallet_id, "user_id": u["owner_id"]})
     return {"success": True, "data": {"wallet": w}}
 

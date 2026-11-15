@@ -15,6 +15,7 @@ from app.repositories.repos import (
 )
 from app.services.auth_service import AuthService
 from app.services.domain_services import DebtService, FxService
+from app.api.transactions import run_in_txn
 from app.utils.helpers import new_id, now_utc, advance_date, to_canonical_date
 
 auth_service = AuthService()
@@ -703,14 +704,20 @@ async def update_category(
     if not allowed:
         return {"success": True, "data": {"category": cat}}
 
-    # If the label changed, keep historical transactions pointing at the new
-    # name instead of silently losing their category.
-    if "label" in allowed and allowed["label"] != cat["label"]:
-        await tx_repo.update_category_for_user(
-            u["owner_id"], cat["label"], allowed["label"]
+    # The bulk transaction relabel and the category rename must commit
+    # together: a failure between them leaves transactions pointing at a
+    # label no category carries (or the reverse) — an inconsistency that
+    # survives every later read.
+    async def txn(session):
+        if "label" in allowed and allowed["label"] != cat["label"]:
+            await tx_repo.update_category_for_user(
+                u["owner_id"], cat["label"], allowed["label"], session=session
+            )
+        await categories_repo.update_one(
+            {"id": category_id, "user_id": u["owner_id"]}, {"$set": allowed}, session=session
         )
 
-    await categories_repo.update_one({"id": category_id, "user_id": u["owner_id"]}, {"$set": allowed})
+    await run_in_txn(txn)
     updated = await categories_repo.find_one({"id": category_id, "user_id": u["owner_id"]})
     return {"success": True, "data": {"category": updated}}
 
@@ -735,19 +742,26 @@ async def delete_category(
     if not cat:
         raise HTTPException(404, "Not found")
 
-    usage = await tx_repo.count_by_category(u["owner_id"], cat["label"])
+    async def txn(session):
+        usage = await tx_repo.count_by_category(u["owner_id"], cat["label"], session=session)
 
-    if usage > 0:
-        if not reassign_to:
-            raise HTTPException(409, detail={"message": "in_use", "count": usage})
-        target = await categories_repo.find_one({
-            "id": reassign_to, "user_id": u["owner_id"],
-        })
-        if not target:
-            raise HTTPException(400, "Reassign target category not found")
-        if target["id"] == category_id:
-            raise HTTPException(400, "Reassign target must be a different category")
-        await tx_repo.update_category_for_user(u["owner_id"], cat["label"], target["label"])
+        if usage > 0:
+            if not reassign_to:
+                raise HTTPException(409, detail={"message": "in_use", "count": usage})
+            target = await categories_repo.find_one({
+                "id": reassign_to, "user_id": u["owner_id"],
+            }, session=session)
+            if not target:
+                raise HTTPException(400, "Reassign target category not found")
+            if target["id"] == category_id:
+                raise HTTPException(400, "Reassign target must be a different category")
+            await tx_repo.update_category_for_user(u["owner_id"], cat["label"], target["label"], session=session)
 
-    await categories_repo.delete_one({"id": category_id, "user_id": u["owner_id"]})
+        await categories_repo.delete_one({"id": category_id, "user_id": u["owner_id"]}, session=session)
+
+    # Reassign + delete commit together: a partial application would leave
+    # transactions reassigned while the category survives, or vice versa.
+    # The usage count is read inside the txn so the 409 decision matches
+    # the rows the delete actually sees.
+    await run_in_txn(txn)
     return {"success": True, "data": None}

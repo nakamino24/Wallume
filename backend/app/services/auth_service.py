@@ -18,6 +18,7 @@ from app.security.auth import (
 from app.utils.helpers import new_id, now_utc, clean_user
 from app.utils.money import round_money
 from app.utils.email import normalize_email
+from pymongo.errors import DuplicateKeyError
 
 
 class AuthService:
@@ -51,7 +52,12 @@ class AuthService:
             "auth_version": 0,
             "created_at": now_utc(),
         }
-        await self.users.insert_one(doc)
+        try:
+            await self.users.insert_one(doc)
+        except DuplicateKeyError:
+            # Check-then-insert race on the unique email index: two concurrent
+            # signups with the same address must 400, not 500.
+            raise HTTPException(400, "Email already registered")
         # Every account belongs to exactly one household, so tenancy scope is
         # never missing later. Creating it here keeps that invariant total.
         try:
@@ -81,9 +87,18 @@ class AuthService:
         try:
             user["owner_id"] = await resolve_scope(user)
         except Exception:
-            # Never fail authentication because tenancy could not be resolved;
-            # fall back to the personal scope, which is always safe.
-            user["owner_id"] = user["user_id"]
+            # One retry: a transient blip must not strand writes in the
+            # wrong scope.
+            try:
+                user["owner_id"] = await resolve_scope(user)
+            except Exception as cause:
+                # Fail closed. A personal household's id equals the user id,
+                # so falling back to the personal scope would be correct for
+                # a solo account — but during a lookup failure we cannot know
+                # whether the user is in a shared household, and silently
+                # re-scoping a shared member to their personal scope would
+                # strand their writes outside the household they share.
+                raise HTTPException(503, "Tenancy scope unavailable") from cause
         return user
 
     async def _authenticate(self, authorization: Optional[str]) -> dict:
@@ -149,11 +164,15 @@ class AuthService:
     async def delete_account(self, authorization: Optional[str]) -> None:
         u = await self.get_current_user(authorization)
         uid = u["user_id"]
+        scope = u.get("owner_id", uid)
         # Shared data belongs to the household, so deleting one member's
         # account must not wipe a household other people still use.
+        # purge_shared is True only when this account was the household's
+        # last member AND the scope-keyed financial data has already been
+        # removed by the purge — only then may the scope be deleted again
+        # here (for the auxiliary collections the purge does not cover).
         from app.services.tenancy_service import purge_household_if_solo
         purge_shared = await purge_household_if_solo(uid)
-        scope = u.get("owner_id", uid)
         collections = [
             "wallets", "transactions", "budgets", "goals", "plans",
             "debts", "investments", "assets", "chat_messages",
@@ -161,22 +180,33 @@ class AuthService:
             # Per-user auxiliary records: without these the delete leaves
             # replayable idempotency results and reset challenges behind.
             "idempotency", "password_reset_challenges", "receipts",
+            # Net-worth history is scope-keyed like the financial records.
+            "net_worth_snapshots",
         ]
         # Receipt bytes live in GridFS, not a plain collection, so they need an
         # explicit purge — otherwise account deletion leaves the user's images
-        # in the database forever.
+        # in the database forever. Scope-keyed images go only when the
+        # household itself was purged.
         try:
             from app.services.receipt_service import delete_all_receipts
             await delete_all_receipts(uid)
+            if purge_shared and scope != uid:
+                await delete_all_receipts(scope)
         except Exception:
             pass
         db: AsyncIOMotorDatabase = await get_database()
         for coll in collections:
             # Hard delete: an account deletion must not leave soft-deleted
             # shells behind, and these collections are purge-on-delete.
-            # Personal records are keyed by the user id; financial records are
-            # keyed by the tenancy scope.
+            # Personal records are keyed by the user id; financial records
+            # joined to a shared household are re-keyed to the household
+            # scope and survive under it (they are the household's data).
             await db[coll].delete_many({"user_id": uid})
-            if scope != uid:
+            if purge_shared and scope != uid:
                 await db[coll].delete_many({"user_id": scope})
+        if not purge_shared:
+            # The solo purge already removed the membership; in the shared
+            # case it must still go, otherwise a dangling membership row
+            # references a user that no longer exists.
+            await db["household_members"].delete_many({"user_id": uid})
         await self.users.hard_delete(uid)

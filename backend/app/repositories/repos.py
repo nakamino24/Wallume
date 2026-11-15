@@ -243,6 +243,19 @@ class TransactionRepository(BaseRepository):
         doc = await super().find_one(filter, session=session)
         return normalize_transaction_document(doc) if doc else None
 
+    async def find_split_group(self, user_id: str, group_id: str, session=None) -> list[dict]:
+        """All active parts of a split group, ordered by split_index.
+
+        Queries directly on split_group_id instead of paging the newest N
+        transactions: a group whose parts straddle the page window would
+        reconstruct incompletely, which under-reverses the wallet on delete
+        and silently corrupts the balance.
+        """
+        q = self._active_filter({"user_id": user_id, "split_group_id": group_id})
+        cursor = (await self._collection()).find(q, {"_id": 0}, session=session).sort("split_index", 1)
+        docs = await cursor.to_list(1000)
+        return self._compat_out(docs)
+
     async def find_by_user(self, user_id: str, type_filter: Optional[str] = None,
                            wallet_id: Optional[str] = None, limit: int = 100,
                            from_date: Optional[str] = None, to_date: Optional[str] = None,
@@ -398,20 +411,21 @@ class TransactionRepository(BaseRepository):
             ],
         }
 
-    async def count_by_category(self, user_id: str, category_label: str) -> int:
+    async def count_by_category(self, user_id: str, category_label: str, session=None) -> int:
         """Number of transactions currently tagged with a given category label."""
         return await (await self._collection()).count_documents(
-            self._active_filter({"user_id": user_id, "category": category_label})
+            self._active_filter({"user_id": user_id, "category": category_label}), session=session
         )
 
     async def update_category_for_user(
-        self, user_id: str, from_label: str, to_label: str
+        self, user_id: str, from_label: str, to_label: str, session=None
     ) -> None:
         """Reassign every transaction of a user tagged with `from_label` to
         `to_label` (bulk rename). Both labels are plain category-name strings."""
         await (await self._collection()).update_many(
             self._active_filter({"user_id": user_id, "category": from_label}),
             {"$set": {"category": to_label}},
+            session=session,
         )
 
 

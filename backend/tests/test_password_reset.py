@@ -490,12 +490,23 @@ class PasswordResetServiceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AuthVersionTests(unittest.IsolatedAsyncioTestCase):
+    def _mock_scope(self, service, user):
+        # These tests exercise JWT versioning, not tenancy: resolve the scope
+        # deterministically (personal household id == user id).
+        async def _resolve(u):
+            return u["user_id"]
+        import app.services.tenancy_service as tenancy
+        service._resolve_scope = tenancy.resolve_scope
+        tenancy.resolve_scope = _resolve
+        self.addCleanup(setattr, tenancy, "resolve_scope", service._resolve_scope)
+
     async def test_legacy_jwt_without_version_remains_valid_at_version_zero(self):
         service = AuthService()
         user = email_user()
         user.pop("auth_version")
         service.users.find_by_user_id = AsyncMock(return_value=user)
         service.blacklist.is_blacklisted = AsyncMock(return_value=False)
+        self._mock_scope(service, user)
         now = datetime.now(timezone.utc)
         token = jwt.encode(
             {
@@ -513,6 +524,7 @@ class AuthVersionTests(unittest.IsolatedAsyncioTestCase):
     async def test_old_jwt_is_rejected_after_auth_version_increment(self):
         service = AuthService()
         user = email_user(auth_version=0)
+        self._mock_scope(service, user)
         old_token = create_access_token(user["user_id"], 0)
         service.blacklist.is_blacklisted = AsyncMock(return_value=False)
         service.users.find_by_user_id = AsyncMock(return_value=user)

@@ -438,10 +438,9 @@ async def get_transaction_splits(tx_id: str, authorization: Optional[str] = Head
     if not tx.get("split_group_id"):
         raise HTTPException(400, "Transaction is not part of a split")
 
-    parts = await txs.find_by_user(u["owner_id"], None, None, 500, None, None)
-    group = [p for p in parts if p.get("split_group_id") == tx["split_group_id"]]
-    # Deterministic order: the index recorded at create time.
-    group.sort(key=lambda p: p.get("split_index", 0))
+    # Direct group query: paging the newest N rows silently truncates groups
+    # once the ledger grows past the page size.
+    group = await txs.find_split_group(u["owner_id"], tx["split_group_id"])
     return {"success": True, "data": {
         "split_group_id": tx["split_group_id"],
         "split_total": tx.get("split_total"),
@@ -483,11 +482,7 @@ async def update_transaction_splits(
         if not group_id:
             raise HTTPException(400, "Transaction is not part of a split")
 
-        parts = await txs.find_by_user(u["owner_id"], None, None, 500, None, None)
-        group = sorted(
-            [p for p in parts if p.get("split_group_id") == group_id],
-            key=lambda p: p.get("split_index", 0),
-        )
+        group = await txs.find_split_group(u["owner_id"], group_id, session)
         if not group:
             raise HTTPException(404, "Split group not found")
 
@@ -495,7 +490,9 @@ async def update_transaction_splits(
         if not isinstance(incoming, list) or len(incoming) != len(group):
             raise HTTPException(400, f"Expected {len(group)} parts, got {len(incoming)}")
 
-        split_total = round(float(tx.get("split_total") or 0.0), 2)
+        # Legacy groups predate split_total; the group's own stored sum is
+        # what the wallet actually saw, so it is the honest target.
+        split_total = round(float(tx.get("split_total") or sum(float(p.get("amount") or 0.0) for p in group)), 2)
         parsed = []
         for index, part in enumerate(incoming):
             try:
@@ -520,13 +517,9 @@ async def update_transaction_splits(
                 session=session,
             )
 
-        updated_group = await txs.find_by_user(u["owner_id"], None, None, 500, None, None)
-        final = sorted(
-            [p for p in updated_group if p.get("split_group_id") == group_id],
-            key=lambda p: p.get("split_index", 0),
-        )
+        updated_group = await txs.find_split_group(u["owner_id"], group_id, session)
         return {"parts": [
-            {k: v for k, v in p.items() if k != "_id"} for p in final
+            {k: v for k, v in p.items() if k != "_id"} for p in updated_group
         ]}
 
     try:
@@ -563,6 +556,12 @@ async def update_transaction(tx_id: str, body: dict[str, Any], authorization: Op
         # delete the split and re-enter it instead.
         if tx.get("split_group_id"):
             allowed = {k: v for k, v in allowed.items() if k in {"merchant", "note", "date"}}
+        # An unknown type must be rejected, not persisted: the effect
+        # calculator matches on the enum, so a bogus type would reverse the
+        # old wallet effect and never apply a new one — the balance then
+        # disagrees with the stored transaction forever.
+        if "type" in allowed and allowed["type"] not in {"income", "expense", "transfer"}:
+            raise HTTPException(400, "type must be income, expense or transfer")
         # Validate only CHANGED fields: re-validating the stored amount
         # would make legacy bad-amount records impossible to edit at all.
         if "amount" in allowed:
@@ -636,6 +635,12 @@ async def update_transaction(tx_id: str, body: dict[str, Any], authorization: Op
             else:
                 allowed["to_wallet_amount"] = float(to_wallet_amount)
 
+        # A non-transfer must not keep a stale destination: it would pollute
+        # the old wallet's activity filter and resurrect the destination if
+        # the type ever flips back.
+        if merged["type"] != "transfer" and tx.get("to_wallet_id"):
+            allowed["to_wallet_id"] = None
+
         await txs.update_one({"id": tx_id, "user_id": u["owner_id"]}, {"$set": allowed}, session=session)
         updated = await txs.find_one({"id": tx_id, "user_id": u["owner_id"]}, session)
         if client_mid:
@@ -686,15 +691,25 @@ async def delete_transaction(tx_id: str, authorization: Optional[str] = Header(N
             # original total exactly once. Reversing per-part would subtract
             # each part's share and drift the wallet, and leaving siblings
             # behind would keep spending attributed to a deleted purchase.
-            parts = await txs.find_by_user(u["owner_id"], None, None, 500, None, None)
-            group_parts = [p for p in parts if p.get("split_group_id") == group_id]
+            # Direct group query — paging the newest N rows would silently
+            # truncate a group that straddles the window, and a partial sum
+            # here would credit back less than was debited (silent loss).
+            group_parts = await txs.find_split_group(u["owner_id"], group_id, session)
             # Re-use the amounts actually applied at insert time; recomputing
             # from today's FX rate would leave cross-currency splits drifted.
-            applied = sum(float(p.get("wallet_amount") or 0.0) for p in group_parts)
+            # The fallback to split_total is only safe when NO part carries
+            # its applied amount (legacy group): a partial set would
+            # under-reverse, so it must not be trusted.
+            amounts = [p.get("wallet_amount") for p in group_parts]
+            applied = (
+                sum(float(a) for a in amounts)
+                if group_parts and all(a is not None for a in amounts)
+                else None
+            )
             await _apply_effect(
                 u["owner_id"], tx["wallet_id"], None, tx["type"],
                 tx.get("split_total") or tx["amount"], session, reverse=True, tx_currency=tx_currency,
-                wallet_amount=applied if group_parts else None,
+                wallet_amount=applied,
             )
             await txs.delete_many(
                 {"split_group_id": group_id, "user_id": u["owner_id"]}, session=session,

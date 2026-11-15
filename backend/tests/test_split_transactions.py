@@ -190,7 +190,7 @@ def test_deleting_one_part_removes_the_group_and_reverses_the_total(monkeypatch)
         "amount": 40.0, "currency": "IDR", "split_group_id": "spl1", "split_total": 100.0,
         "wallet_amount": 40.0,
     }))
-    monkeypatch.setattr(api.txs, "find_by_user", AsyncMock(return_value=[
+    monkeypatch.setattr(api.txs, "find_split_group", AsyncMock(return_value=[
         {"id": "tx1", "split_group_id": "spl1", "wallet_amount": 60.0},
         {"id": "tx2", "split_group_id": "spl1", "wallet_amount": 40.0},
     ]))
@@ -269,7 +269,7 @@ def _group_setup(monkeypatch):
          "wallet_amount": 40.0},
     ]
     monkeypatch.setattr(api.txs, "find_one", AsyncMock(return_value=group[0]))
-    monkeypatch.setattr(api.txs, "find_by_user", AsyncMock(return_value=list(group)))
+    monkeypatch.setattr(api.txs, "find_split_group", AsyncMock(return_value=list(group)))
     update = AsyncMock()
     monkeypatch.setattr(api.txs, "update_one", update)
     return update, adjust
