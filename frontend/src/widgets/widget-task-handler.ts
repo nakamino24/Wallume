@@ -40,7 +40,7 @@ export async function fetchWidgetData(): Promise<NetWorthWidgetData> {
     const showBalances = await storage.getItem<boolean | null>(WIDGET_BALANCE_VISIBILITY_KEY, null);
     const isVisible = showBalances === true;
     const mask = (cur: string) => {
-      return `${currencySymbol(cur)}${cur === 'IDR' ? 'â€¢â€¢â€¢â€¢â€¢â€¢â€¢' : 'â€¢â€¢â€¢â€¢â€¢â€¢'}`;
+      return `${currencySymbol(cur)}${cur === 'IDR' ? '\u2022\u2022\u2022\u2022\u2022\u2022\u2022' : '\u2022\u2022\u2022\u2022\u2022\u2022'}`;
     };
     const timeStr = now.toLocaleTimeString(locale === 'id' ? 'id-ID' : 'en-US', { hour: '2-digit', minute: '2-digit' });
     const updatedAt = locale === 'id' ? `Diperbarui ${timeStr}` : `Updated ${timeStr}`;
@@ -56,7 +56,7 @@ export async function fetchWidgetData(): Promise<NetWorthWidgetData> {
       isBalanceVisible: isVisible,
     };
   } catch {
-    return { signedOut: false, balance: 'â€”', income: '', expense: '', cashFlow: '', healthScore: 0, updatedAt: 'offline', isBalanceVisible: false };
+    return { signedOut: false, balance: '\u2014', income: '', expense: '', cashFlow: '', healthScore: 0, updatedAt: 'offline', isBalanceVisible: false };
   }
 }
 
