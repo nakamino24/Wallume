@@ -66,7 +66,7 @@ export default function RecurringForm() {
       if (isEdit) await api.updateRecurring(params.id, body);
       else await api.createRecurring(body);
       router.back();
-    } catch { setErr(t('common.error')); }
+    } catch (cause: any) { setErr(cause?.message || t('common.error')); }
     finally { setLoading(false); }
   };
 

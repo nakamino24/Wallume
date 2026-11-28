@@ -69,7 +69,7 @@ export default function EditWallet() {
       });
       invalidateWalletsCache();
       router.back();
-    } catch { setErr(t('common.error')); }
+    } catch (cause: any) { setErr(cause?.message || t('common.error')); }
     finally { setLoading(false); }
   };
 

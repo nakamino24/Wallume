@@ -33,7 +33,7 @@ export default function NewAsset() {
     try {
       await api.createAsset({ name: name.trim(), kind, value: v });
       router.back();
-    } catch { setErr(t('common.error')); }
+    } catch (cause: any) { setErr(cause?.message || t('common.error')); }
     finally { setLoading(false); }
   };
 

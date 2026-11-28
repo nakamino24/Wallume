@@ -37,7 +37,7 @@ export default function NewPlan() {
     try {
       const r = await api.createPlan({ kind, name: name.trim(), total_budget: b, target_date: date || undefined });
       router.replace({ pathname: '/plan/[id]', params: { id: r.plan.id } });
-    } catch { setErr(t('common.error')); }
+    } catch (cause: any) { setErr(cause?.message || t('common.error')); }
     finally { setLoading(false); }
   };
 

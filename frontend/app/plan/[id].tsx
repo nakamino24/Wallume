@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+﻿import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { View, TouchableOpacity, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
@@ -28,6 +28,7 @@ export default function PlanDetail() {
   const [loadError, setLoadError] = useState('');
   const [newItemLabel, setNewItemLabel] = useState('');
   const [newItemAmount, setNewItemAmount] = useState('');
+  const persistSeq = useRef(0);
 
   const load = useCallback(async () => {
     setLoadError('');
@@ -78,16 +79,31 @@ export default function PlanDetail() {
 
   // Optimistic checklist edits roll back on failure: previously a rejected
   // update left local state diverged from the server, and the edit was
-  // silently lost on the next load.
+  // silently lost on the next load. Uses functional state to avoid stale closures.
+  // persistSeq ensures an out-of-order failure doesn't roll back newer edits.
   const persistItems = async (nextItems: any[]) => {
-    const snapshot = plan;
-    setPlan({ ...plan, items: nextItems });
+    const seq = ++persistSeq.current;
+    let snapshot: any = null;
+    setPlan((prev: any) => {
+      snapshot = prev;
+      return prev ? { ...prev, items: nextItems } : prev;
+    });
     try {
-      await api.updatePlan(plan.id, { items: nextItems });
+      await api.updatePlan(id!, { items: nextItems });
     } catch (cause: any) {
-      setPlan(snapshot);
-      Alert.alert(t('common.error'), cause?.message || t('common.error'));
+      if (seq === persistSeq.current && snapshot) setPlan(snapshot);
+      if (seq === persistSeq.current) Alert.alert(t('common.error'), cause?.message || t('common.error'));
     }
+  };
+  const updateItemLocal = (itemId: string, patch: any) => {
+    setPlan((prev: any) => prev ? { ...prev, items: prev.items.map((it: any) => it.id === itemId ? { ...it, ...patch } : it) } : prev);
+  };
+  const commitItem = (_itemId: string) => {
+    setPlan((prev: any) => {
+      if (!prev) return prev;
+      void persistItems(prev.items);
+      return prev;
+    });
   };
   const updateItem = (itemId: string, patch: any) => {
     void persistItems(plan.items.map((it: any) => it.id === itemId ? { ...it, ...patch } : it));
@@ -152,7 +168,7 @@ export default function PlanDetail() {
               <View style={{ marginTop: spacing.md }}>
                 <ProgressBar progress={progress} color={colors.brandPrimary} height={6} />
                 <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 6 }}>
-                  <Body muted style={{ fontSize: 12 }}>{Math.round(progress * 100)}% · </Body>
+                  <Body muted style={{ fontSize: 12 }}>{Math.round(progress * 100)}% Â· </Body>
                   <MoneyValue value={totals.paid} currency={cur} style={{ color: colors.muted, fontSize: 12 }} />
                   <Body muted style={{ fontSize: 12 }}> / </Body>
                   <MoneyValue value={budget} currency={cur} style={{ color: colors.muted, fontSize: 12 }} />
@@ -204,10 +220,12 @@ export default function PlanDetail() {
                 </View>
                 <View style={{ marginTop: spacing.sm, gap: spacing.sm }}>
                   <MoneyInput testID={`item-amount-${it.id}`} currency={cur} value={String(it.amount ?? '')} label={t('plans.budget')}
-                    onChange={(v) => updateItem(it.id, { amount: parseFloat(v) || 0 })}
+                    onChange={(v) => updateItemLocal(it.id, { amount: parseFloat(v) || 0 })}
+                    onEndEditing={() => commitItem(it.id)}
                     style={{ marginBottom: 0 }} />
                   <MoneyInput testID={`item-paid-${it.id}`} currency={cur} value={String(it.paid ?? '')} label={t('plans.fundsCollected')}
-                    onChange={(v) => updateItem(it.id, { paid: parseFloat(v) || 0 })}
+                    onChange={(v) => updateItemLocal(it.id, { paid: parseFloat(v) || 0 })}
+                    onEndEditing={() => commitItem(it.id)}
                     style={{ marginBottom: 0 }} />
                 </View>
               </Card>

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { TextInput, Text, View, type TextStyle } from 'react-native';
 import { useTheme } from '@/src/theme/ThemeProvider';
 import { spacing, radius, font, currencySymbol } from '@/src/theme/tokens';
@@ -25,7 +25,7 @@ import { computeInputAmount, formatInputDigits, stripFormatting, getCurrencyFrac
  */
 export function MoneyInput({
   value, onChange, label, placeholder, testID, style, editable = true, currency = 'IDR', autoFocus,
-  variant = 'default', symbol,
+  variant = 'default', symbol, onEndEditing, onBlur,
 }: {
   value: string; // raw digits only (e.g. "1234567")
   onChange: (raw: string) => void;
@@ -38,6 +38,8 @@ export function MoneyInput({
   autoFocus?: boolean;
   variant?: 'default' | 'hero';
   symbol?: string;
+  onEndEditing?: (e: any) => void;
+  onBlur?: (e: any) => void;
 }) {
   const { colors } = useTheme();
   const { focusToInput } = useKeyboardScroll();
@@ -130,6 +132,8 @@ export function MoneyInput({
             autoFocus={autoFocus}
             onFocus={() => focusToInput(inputRef.current)}
             onSelectionChange={onSelectionChange}
+            onEndEditing={onEndEditing}
+            onBlur={onBlur}
             placeholder={placeholder ?? '0'}
             placeholderTextColor={colors.muted}
             style={{
@@ -158,6 +162,8 @@ export function MoneyInput({
             autoFocus={autoFocus}
             onFocus={() => focusToInput(inputRef.current)}
             onSelectionChange={onSelectionChange}
+            onEndEditing={onEndEditing}
+            onBlur={onBlur}
             placeholder={placeholder ?? '0'}
             placeholderTextColor={colors.muted}
             style={{ flex: 1, color: colors.onSurface, fontFamily: font.textBold, fontSize: 15, paddingVertical: 12, fontVariant: ['tabular-nums'] }}

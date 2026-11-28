@@ -29,6 +29,9 @@ export default function DebtPlanner() {
   const [error, setError] = useState('');
   const loadedRef = useRef(false);
 
+  const extraRef = useRef(extra);
+  extraRef.current = extra;
+
   const load = useCallback(async (extraAmt: number) => {
     setLoading(true);
     setError('');
@@ -43,7 +46,8 @@ export default function DebtPlanner() {
     }
   }, [t]);
 
-  useFocusEffect(useCallback(() => { load(parseFloat(extra) || 0); }, [load, extra]));
+  // Load on focus using the current extra value; do not re-fire on every keystroke.
+  useFocusEffect(useCallback(() => { load(parseFloat(extraRef.current) || 0); }, [load]));
 
   const applyExtra = () => load(parseFloat(extra) || 0);
 

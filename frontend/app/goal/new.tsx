@@ -39,7 +39,7 @@ export default function NewGoal() {
         kind, target_date: targetDate || undefined,
       });
       router.back();
-    } catch { setErr(t('common.error')); }
+    } catch (cause: any) { setErr(cause?.message || t('common.error')); }
     finally { setLoading(false); }
   };
 

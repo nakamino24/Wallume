@@ -101,7 +101,7 @@ export default function InvestmentForm() {
       if (isEdit) await api.updateInvestment(params.id, body);
       else await api.createInvestment(body);
       router.back();
-    } catch { setErr(t('common.error')); }
+    } catch (cause: any) { setErr(cause?.message || t('common.error')); }
     finally { setLoading(false); }
   };
 

@@ -45,7 +45,7 @@ export default function BudgetForm() {
         await api.createBudget({ category, amount: amt, period });
       }
       router.back();
-    } catch { setErr(t('common.error')); }
+    } catch (cause: any) { setErr(cause?.message || t('common.error')); }
     finally { setLoading(false); }
   };
 
