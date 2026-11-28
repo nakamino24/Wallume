@@ -616,11 +616,14 @@ async def update_transaction(tx_id: str, body: dict[str, Any], authorization: Op
 
         allowed = {k: v for k, v in body.items()
                    if k in {"wallet_id", "to_wallet_id", "type", "amount", "category", "merchant", "note", "date", "currency"}}
-        # A split part is one leg of a single pooled debit. Editing its amount
-        # or category in isolation would desync the parts from split_total and
-        # from the wallet movement already applied, so those are read-only:
-        # delete the split and re-enter it instead.
+        # A split part is one leg of a single pooled debit. Editing its amount,
+        # category, wallet, type, or currency in isolation would desync the parts
+        # from split_total and from the wallet movement already applied. Reject
+        # instead of silently stripping so clients never believe a change was saved.
         if tx.get("split_group_id"):
+            restricted = [k for k in allowed if k not in {"merchant", "note", "date"}]
+            if restricted:
+                raise HTTPException(400, "Split transactions can only edit merchant, note, or date; use the split editor for amount/category changes")
             allowed = {k: v for k, v in allowed.items() if k in {"merchant", "note", "date"}}
         # An unknown type must be rejected, not persisted: the effect
         # calculator matches on the enum, so a bogus type would reverse the

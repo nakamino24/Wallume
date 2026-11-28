@@ -223,7 +223,8 @@ def test_deleting_an_unsplit_row_still_works(monkeypatch):
 
 # --- edit -----------------------------------------------------------------
 
-def test_split_parts_only_allow_metadata_edits(monkeypatch):
+def test_split_parts_reject_non_metadata_edits(monkeypatch):
+    """Split parts must not silently strip amount/category/wallet changes; reject them clearly."""
     _setup(monkeypatch)
     monkeypatch.setattr(api.txs, "find_one", AsyncMock(return_value={
         "id": "tx1", "user_id": "u1", "wallet_id": "w1", "type": "expense",
@@ -233,14 +234,28 @@ def test_split_parts_only_allow_metadata_edits(monkeypatch):
     update = AsyncMock()
     monkeypatch.setattr(api.txs, "update_one", update)
 
-    asyncio.run(api.update_transaction("tx1", {"category": "Other", "amount": 5, "note": "kept"}, "Bearer t", None))
+    with pytest.raises(api.HTTPException) as exc:
+        asyncio.run(api.update_transaction("tx1", {"category": "Other", "amount": 5, "note": "kept"}, "Bearer t", None))
+    assert exc.value.status_code == 400
+    assert "split editor" in exc.value.detail.lower()
+    update.assert_not_awaited()
+
+
+def test_split_parts_allow_metadata_only_edits(monkeypatch):
+    _setup(monkeypatch)
+    monkeypatch.setattr(api.txs, "find_one", AsyncMock(return_value={
+        "id": "tx1", "user_id": "u1", "wallet_id": "w1", "type": "expense",
+        "amount": 60.0, "currency": "IDR", "split_group_id": "spl1", "split_total": 100.0,
+        "split_index": 0, "category": "Food", "wallet_amount": 60.0,
+    }))
+    update = AsyncMock()
+    monkeypatch.setattr(api.txs, "update_one", update)
+
+    asyncio.run(api.update_transaction("tx1", {"merchant": "M", "note": "kept", "date": "2026-01-02"}, "Bearer t", None))
 
     written = update.await_args.args[1]["$set"]
-    # Category and amount are read-only on a split part...
-    assert "category" not in written
-    assert "amount" not in written
-    # ...but metadata still edits.
     assert written["note"] == "kept"
+    assert written["merchant"] == "M"
 
 
 # --- whole-group PATCH /{tx_id}/splits ------------------------------------
