@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, ScrollView, TouchableOpacity } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
@@ -15,7 +15,8 @@ import { CategorySelector } from '@/src/components/CategorySelector';
 import { ReceiptAttachments } from '@/src/components/ReceiptAttachments';
 import { SplitEditor } from '@/src/components/SplitEditor';
 import { todayLocalISO } from '@/src/utils/dates';
-import { useTransactions, invalidateTransactionsCache } from '@/src/hooks/use-transactions';
+import { invalidateTransactionsCache } from '@/src/hooks/use-transactions';
+import { invalidateWalletsCache } from '@/src/hooks/use-wallets';
 import { api } from '@/src/api/client';
 import { useI18n } from '@/src/lib/I18nProvider';
 
@@ -52,7 +53,7 @@ export default function EditTransaction() {
   const [date, setDate] = useState(params.date || todayLocalISO());
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(false);
-  const { edit } = useTransactions();
+  // Save is confirmed before navigating away so failures surface in place.
 
   // Split awareness: the list passes one part's params, but the whole group
   // must be editable as a unit. If the API confirms a group, the form switches
@@ -149,12 +150,19 @@ export default function EditTransaction() {
     if (!walletId) { setErr(t('transaction.validation.wallet')); return; }
     if (type === 'transfer' && (!toWalletId || toWalletId === walletId)) { setErr(t('transaction.validation.toWallet')); return; }
     setLoading(true);
-    edit(params.id, {
+    try {
+      await api.updateTransaction(params.id, {
         wallet_id: walletId,
         to_wallet_id: type === 'transfer' ? toWalletId : undefined,
         type, amount: amt, category, merchant, note, date: date || undefined,
       });
-    router.back();
+      invalidateTransactionsCache();
+      router.back();
+    } catch (cause: any) {
+      setErr(cause?.message || t('common.error'));
+    } finally {
+      setLoading(false);
+    }
   };
 
   const cur = user?.currency || 'USD';
