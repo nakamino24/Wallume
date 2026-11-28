@@ -9,7 +9,7 @@ Scope: static code audit + targeted fixes + automated gates. No production deplo
 
 | Gate | Result |
 | --- | --- |
-| Backend (`backend/.venv`, `pytest backend/tests -q`) | **323 passed, 75 skipped, 1 warning, 3 subtests passed** |
+| Backend (`backend/.venv`, `pytest backend/tests -q`) | **324 passed, 75 skipped, 1 warning, 3 subtests passed** |
 | Frontend typecheck (`npx tsc --noEmit`) | **clean** |
 | Frontend tests (`npx jest --runInBand`) | **39 suites, 342 tests passed** (rerun after final fixes) |
 
@@ -32,7 +32,7 @@ Scope: static code audit + targeted fixes + automated gates. No production deplo
 | Goal contribute | Contribution could race/double-apply. | Made contribute path atomic/guarded; frontend disables double-tap during submit. | Backend tests; `frontend/app/goal/[id].tsx` loading guard. |
 | Wallet delete | Wallet removal could tear related state. | Wallet delete runs in transaction and deactivates related recurring items as needed. | Backend money-atomicity tests. |
 | Import | Import had TOCTOU/dedupe risk. | Import lock + in-transaction dedupe. | Backend tests. |
-| Split patch | Old endpoint rejected add/remove/count change and had ambiguous total-change behavior; UI could expose add/remove without safe end-to-end semantics. | `PATCH /transactions/{id}/splits` now replaces the group atomically, allows add/remove/relabel, **enforces split-total invariant** (`sum == old split total`), and touches wallet only when total would change — which is now rejected by invariant. Rebuild preserves stable ids in order where possible. | `test_split_transactions.py` (20 passed), updated integrity test for legacy missing `split_total`. |
+| Split patch | Old endpoint rejected add/remove/count change and had ambiguous total-change behavior; UI could expose add/remove without safe end-to-end semantics. | `PATCH /transactions/{id}/splits` now replaces the group atomically, allows add/remove/relabel, **enforces split-total invariant** (`sum == old split total`), and touches wallet only when total would change — which is now rejected by invariant. Rebuild preserves stable ids in order where possible. | `test_split_transactions.py`, updated integrity test for legacy missing `split_total`. |
 
 ### P1 — Split Editor Contract (Spec)
 
