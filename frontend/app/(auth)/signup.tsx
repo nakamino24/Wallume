@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import { View, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -31,8 +31,14 @@ export default function Signup() {
     try {
       await signup(name.trim(), email.trim().toLowerCase(), password);
       router.replace('/(tabs)/home');
-    } catch {
-      setErr(t('auth.error.signup'));
+    } catch (e: any) {
+      const status = e?.status;
+      const msg = String(e?.detail || e?.message || '').toLowerCase();
+      if (status === 409 || msg.includes('already') || msg.includes('exists')) setErr(t('auth.error.emailExists'));
+      else if (status === 429) setErr(t('auth.error.rateLimited'));
+      else if (status >= 500) setErr(t('auth.error.server'));
+      else if (!status || msg.includes('network') || msg.includes('fetch') || msg.includes('failed to fetch')) setErr(t('auth.error.network'));
+      else setErr(t('auth.error.signup'));
     } finally { setLoading(false); }
   };
 

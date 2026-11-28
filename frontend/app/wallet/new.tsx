@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import { ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
 
@@ -6,6 +6,7 @@ import { useTheme } from '@/src/theme/ThemeProvider';
 import { useAuth } from '@/src/auth/AuthProvider';
 import { spacing } from '@/src/theme/tokens';
 import { api } from '@/src/api/client';
+import { invalidateWalletsCache } from '@/src/hooks/use-wallets';
 import { Body, Label, Button, Input, Chip } from '@/src/components/ui';
 import { FormLayout } from '@/src/components/FormLayout';
 import { MoneyInput } from '@/src/components/MoneyInput';
@@ -34,6 +35,7 @@ export default function NewWallet() {
         balance: parseFloat(balance) || 0,
         currency: user?.currency || 'USD',
       });
+      invalidateWalletsCache();
       router.back();
     } catch { setErr(t('common.error')); }
     finally { setLoading(false); }

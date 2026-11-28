@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+﻿import React, { useCallback, useState } from 'react';
 import { View, ScrollView, TouchableOpacity } from 'react-native';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -8,6 +8,7 @@ import { useAuth } from '@/src/auth/AuthProvider';
 import { spacing, font } from '@/src/theme/tokens';
 import { scale } from '@/src/utils/responsive';
 import { api } from '@/src/api/client';
+import { invalidateWalletsCache } from '@/src/hooks/use-wallets';
 import { Body, Label, Button, Input, Chip, Card } from '@/src/components/ui';
 import { confirmAction } from '@/src/utils/confirm';
 import { FormLayout } from '@/src/components/FormLayout';
@@ -66,6 +67,7 @@ export default function EditWallet() {
         type,
         balance: parsed,
       });
+      invalidateWalletsCache();
       router.back();
     } catch { setErr(t('common.error')); }
     finally { setLoading(false); }
@@ -75,7 +77,7 @@ export default function EditWallet() {
     confirmAction(
       t('wallets.delete.title'),
       t('wallets.delete.message'),
-      async () => { await api.deleteWallet(id!); router.back(); },
+      async () => { await api.deleteWallet(id!); invalidateWalletsCache(); router.back(); },
       { confirmLabel: t('common.delete'), destructive: true },
     );
   };
