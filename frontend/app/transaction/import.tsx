@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+﻿import React, { useEffect, useMemo, useState } from 'react';
 import { View, ScrollView, TextInput, TouchableOpacity, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -99,7 +99,7 @@ export default function ImportStatement() {
       invalidateWalletsCache();
       const imported = Number(result?.imported ?? preview.readyCount);
       Alert.alert(t('import.title'), t('import.success', { count: imported }), [
-        { text: t('common.save'), onPress: () => router.back() },
+        { text: t('common.ok'), onPress: () => router.back() },
       ]);
     } catch (cause: any) {
       setErr(cause?.message || t('common.error'));
@@ -191,7 +191,7 @@ export default function ImportStatement() {
                 {preview.rows.slice(0, 8).map((row, index) => (
                   <View key={`${row.date}-${index}`} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm }}>
                     <Body muted style={{ fontSize: 12, flex: 1 }} numberOfLines={1}>
-                      {row.date} · {row.merchant || row.note || '—'}
+                      {row.date} Â· {row.merchant || row.note || 'â€”'}
                     </Body>
                     <Body style={{ fontSize: 12, color: row.type === 'income' ? colors.success : colors.error }}>
                       {row.type === 'income' ? '+' : '-'}{row.amount} {cur}

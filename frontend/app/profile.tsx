@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import { View, ScrollView, TouchableOpacity, Switch, Alert, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -155,7 +155,7 @@ export default function Profile() {
                   testID={`profile-cur-${c.code}`}
                   label={`${c.symbol} ${c.code}`}
                   active={user?.currency === c.code}
-                  onPress={() => updateProfile({ currency: c.code })}
+                  onPress={async () => { try { await updateProfile({ currency: c.code }); } catch (e: any) { Alert.alert(t('profile.errorTitle'), e?.message || t('common.error')); } }}
                 />
               ))}
             </ScrollView>
@@ -179,12 +179,12 @@ export default function Profile() {
                 value={new Date(new Date().getFullYear(), 0, Math.min(user?.payday_day || 25, 31))}
                 mode="date"
                 display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                onChange={(event: DateTimePickerEvent, date?: Date) => {
+                onChange={async (event: DateTimePickerEvent, date?: Date) => {
                   if (Platform.OS === 'android') setShowPicker(false);
                   if (event.type === 'set' && date) {
                     const day = date.getDate();
                     setPaydayDay(day);
-                    updateProfile({ payday_day: day });
+                    try { await updateProfile({ payday_day: day }); } catch (e: any) { Alert.alert(t('profile.errorTitle'), e?.message || t('common.error')); }
                   }
                 }}
               />
@@ -197,7 +197,7 @@ export default function Profile() {
               {([5, 6, 7] as const).map((w) => (
                 <Chip key={w} testID={`profile-workweek-${w}`} label={t('profile.workDays', { days: w })}
                   active={(user?.work_week ?? 5) === w}
-                  onPress={() => { setWorkWeek(w); updateProfile({ work_week: w }); }} />
+                  onPress={async () => { setWorkWeek(w); try { await updateProfile({ work_week: w }); } catch (e: any) { Alert.alert(t('profile.errorTitle'), e?.message || t('common.error')); } }} />
               ))}
             </View>
           </Card>
@@ -209,7 +209,7 @@ export default function Profile() {
             <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md }}>
               {(['en', 'id'] as const).map((l) => (
                 <Chip key={l} testID={`profile-lang-${l}`} label={l === 'en' ? 'English' : 'Indonesia'}
-                  active={lang === l} onPress={async () => { await setLocale(l); await refreshNetWorthWidget(); }} />
+                  active={lang === l} onPress={async () => { try { await setLocale(l); await refreshNetWorthWidget(); } catch (e: any) { Alert.alert(t('profile.errorTitle'), e?.message || t('common.error')); } }} />
               ))}
             </View>
           </Card>
@@ -218,9 +218,9 @@ export default function Profile() {
           <Card>
             <Label>{t('notifications')}</Label>
             <View style={{ marginTop: spacing.md, gap: spacing.md }}>
-              <NotifRow label={t('notif.billing')} value={notif.billingReminder} onChange={async (v) => { const n = { ...notif, billingReminder: v }; setNotifState(n); await setNotifSettings(n); }} colors={colors} />
-              <NotifRow label={t('notif.budget')} value={notif.budgetAlert} onChange={async (v) => { const n = { ...notif, budgetAlert: v }; setNotifState(n); await setNotifSettings(n); }} colors={colors} />
-              <NotifRow label={t('notif.payday')} value={notif.paydayReminder} onChange={async (v) => { const n = { ...notif, paydayReminder: v }; setNotifState(n); await setNotifSettings(n); }} colors={colors} />
+              <NotifRow label={t('notif.billing')} value={notif.billingReminder} onChange={async (v) => { const prev = notif; const n = { ...prev, billingReminder: v }; setNotifState(n); try { await setNotifSettings(n); } catch (e: any) { setNotifState(prev); Alert.alert(t('profile.errorTitle'), e?.message || t('common.error')); } }} colors={colors} />
+              <NotifRow label={t('notif.budget')} value={notif.budgetAlert} onChange={async (v) => { const prev = notif; const n = { ...prev, budgetAlert: v }; setNotifState(n); try { await setNotifSettings(n); } catch (e: any) { setNotifState(prev); Alert.alert(t('profile.errorTitle'), e?.message || t('common.error')); } }} colors={colors} />
+              <NotifRow label={t('notif.payday')} value={notif.paydayReminder} onChange={async (v) => { const prev = notif; const n = { ...prev, paydayReminder: v }; setNotifState(n); try { await setNotifSettings(n); } catch (e: any) { setNotifState(prev); Alert.alert(t('profile.errorTitle'), e?.message || t('common.error')); } }} colors={colors} />
             </View>
           </Card>
 

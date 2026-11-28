@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+﻿import React, { useCallback, useEffect, useState } from 'react';
 import { View, ScrollView, TouchableOpacity, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -52,7 +52,8 @@ export default function Reports() {
         const history: any = await api.netWorthHistory(90);
         setNetWorthPoints(history?.points || []);
       } catch {
-        setNetWorthPoints([]);
+        // Keep stale chart data on transient failure; don't render an empty chart as truth.
+        setNetWorthPoints((prev) => prev.length > 0 ? prev : []);
       }
     } catch (e: any) {
       console.error('[Reports] failed to load:', e?.message || e);
@@ -89,7 +90,7 @@ export default function Reports() {
             fromDate={fromDate}
             toDate={toDate}
             onChange={({ from, to }) => {
-              const label = `${from} – ${to}`;
+              const label = `${from} â€“ ${to}`;
               const isThisMonth = from.slice(0, 7) === new Date().toISOString().slice(0, 7) && from.endsWith('-01');
               const next = { fromDate: from, toDate: to, kind: isThisMonth ? 'this_month' as const : 'custom' as const, label };
               setSelectedPeriod(next);
@@ -114,7 +115,7 @@ export default function Reports() {
             <Card><Body>{t('reports.empty')}</Body></Card>
           ) : (
             <>
-              {/* Summary — Net cash flow is NOT Net Worth, privacy-aware */}
+              {/* Summary â€” Net cash flow is NOT Net Worth, privacy-aware */}
               <Card style={{ backgroundColor: colors.inverse, borderColor: 'transparent', borderRadius: radius.lg }}>
                 <Label style={{ color: colors.onInverse, opacity: 0.6 }}>{t('reports.netCashFlow')}</Label>
                 <MoneyValue value={netFlow} currency={cur} style={{ color: colors.onInverse, fontFamily: font.textBold, fontSize: 34, letterSpacing: -0.5, marginTop: 6 }} />
@@ -134,7 +135,7 @@ export default function Reports() {
                 </View>
               </Card>
 
-              {/* Net worth trend — recorded points, independent of period */}
+              {/* Net worth trend â€” recorded points, independent of period */}
               <Card testID="reports-networth-trend">
                 <Label>{t('reports.netWorthTrend')}</Label>
                 <NetWorthTrend points={netWorthPoints} currency={cur} />

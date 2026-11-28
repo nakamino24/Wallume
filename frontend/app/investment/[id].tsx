@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+﻿import React, { useCallback, useRef, useState } from 'react';
 import { View, TouchableOpacity, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
@@ -87,7 +87,10 @@ export default function InvestmentDetail() {
       { text: t('common.cancel'), style: 'cancel' },
       {
         text: t('common.delete'), style: 'destructive',
-        onPress: async () => { await api.deleteInvestment(inv.id!); router.back(); },
+        onPress: async () => {
+          try { await api.deleteInvestment(inv.id!); router.back(); }
+          catch (cause: any) { Alert.alert(t('common.error'), cause?.message || t('common.error')); }
+        },
       },
     ]);
   };
@@ -109,7 +112,7 @@ export default function InvestmentDetail() {
         </View>
 
         <View style={{ padding: spacing.xl }}>
-          <Label>{kindLabel(inv.kind)}{inv.broker ? ` · ${inv.broker}` : ''}</Label>
+          <Label>{kindLabel(inv.kind)}{inv.broker ? ` Â· ${inv.broker}` : ''}</Label>
           <H1 style={{ marginTop: 4 }}>{inv.name}</H1>
           {!!inv.ticker && <Body muted style={{ marginTop: 2 }}>{inv.ticker}</Body>}
 
