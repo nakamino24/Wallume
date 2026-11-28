@@ -35,6 +35,7 @@ class _Ctx:
 
 
 class _Session(_Ctx):
+    in_transaction = False
     def start_transaction(self):
         return _Ctx()
 
@@ -272,6 +273,11 @@ def _group_setup(monkeypatch):
     monkeypatch.setattr(api.txs, "find_split_group", AsyncMock(return_value=list(group)))
     update = AsyncMock()
     monkeypatch.setattr(api.txs, "update_one", update)
+    delete_many = AsyncMock()
+    insert_one = AsyncMock()
+    monkeypatch.setattr(api.txs, "delete_many", delete_many)
+    monkeypatch.setattr(api.txs, "insert_one", insert_one)
+    monkeypatch.setattr(api.wallets, "find_one", AsyncMock(return_value={"id": "w1", "currency": "IDR"}))
     return update, adjust
 
 
@@ -282,33 +288,36 @@ def _parts(*pairs):
 def test_group_patch_relabels_parts_and_keeps_the_total(monkeypatch):
     update, adjust = _group_setup(monkeypatch)
 
-    asyncio.run(api.update_transaction_splits(
+    result = asyncio.run(api.update_transaction_splits(
         "tx1", {"parts": _parts(("Transport", 60), ("Food", 40))}, "Bearer t", None))
 
-    # Two updates, one per part, matched by split_index order.
-    assert update.await_count == 2
-    first = update.await_args_list[0].args[1]["$set"]
-    second = update.await_args_list[1].args[1]["$set"]
-    assert first == {"category": "Transport", "amount": 60.0, "note": ""}
-    assert second == {"category": "Food", "amount": 40.0, "note": ""}
-    # The wallet is NOT touched â€” the money already moved at create time.
+    # The group is rebuilt atomically with relabeled parts; total unchanged.
+    data = result["data"]
+    assert data["split_total"] == 100.0
+    assert [p["category"] for p in data["parts"]] == ["Transport", "Food"]
+    assert [p["amount"] for p in data["parts"]] == [60.0, 40.0]
+    # The wallet is NOT touched — the money already moved at create time.
     adjust.assert_not_awaited()
 
 
-def test_group_patch_rejects_a_sum_that_does_not_match_the_total(monkeypatch):
-    _group_setup(monkeypatch)
+def test_group_patch_rejects_total_change_to_preserve_split_invariant(monkeypatch):
+    update, adjust = _group_setup(monkeypatch)
     with pytest.raises(HTTPException) as exc:
         asyncio.run(api.update_transaction_splits(
-            "tx1", {"parts": _parts(("Food", 50), ("Household", 40))}, "Bearer t", None))
+            "tx1", {"parts": _parts(("Food", 60), ("Household", 60))}, "Bearer t", None))
     assert "sum to the split total" in str(exc.value)
+    adjust.assert_not_awaited()
 
 
-def test_group_patch_rejects_a_part_count_change(monkeypatch):
-    _group_setup(monkeypatch)
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(api.update_transaction_splits(
-            "tx1", {"parts": _parts(("Food", 60), ("Household", 30), ("Other", 10))}, "Bearer t", None))
-    assert "Expected 2 parts" in str(exc.value)
+def test_group_patch_allows_part_count_change(monkeypatch):
+    update, adjust = _group_setup(monkeypatch)
+    result = asyncio.run(api.update_transaction_splits(
+        "tx1", {"parts": _parts(("Food", 50), ("Household", 30), ("Other", 20))}, "Bearer t", None))
+    # Total unchanged (100) — wallet untouched.
+    adjust.assert_not_awaited()
+    data = result["data"]
+    assert len(data["parts"]) == 3
+    assert round(sum(p["amount"] for p in data["parts"]), 2) == 100.0
 
 
 def test_group_patch_rejects_zero_and_negative_amounts(monkeypatch):

@@ -73,6 +73,7 @@ async def coach_chat(payload: CoachChatRequest, authorization: Optional[str] = H
 
     async def generate():
         acc = ""
+        stream_error = False
         try:
             async with httpx.AsyncClient(timeout=60.0) as hc:
                 async with hc.stream(
@@ -109,12 +110,19 @@ async def coach_chat(payload: CoachChatRequest, authorization: Optional[str] = H
                                 pass
         except Exception as e:
             log.exception("coach stream error")
+            stream_error = True
             yield f"data: {_json.dumps({'error': str(e)})}\n\n"
         try:
-            await chat_repo.insert_one({
-                "id": new_id("msg"), "user_id": u["owner_id"], "session_id": payload.session_id,
-                "role": "assistant", "text": acc, "created_at": now_utc(),
-            })
+            if acc.strip():
+                # A stream that died mid-answer persists as a partial message
+                # (flagged) rather than a complete-looking answer; an empty
+                # stream persists nothing at all — previously both were saved
+                # as if the coach had finished speaking.
+                await chat_repo.insert_one({
+                    "id": new_id("msg"), "user_id": u["owner_id"], "session_id": payload.session_id,
+                    "role": "assistant", "text": acc, "created_at": now_utc(),
+                    "partial": stream_error,
+                })
         except Exception:
             pass
         yield "data: [DONE]\n\n"

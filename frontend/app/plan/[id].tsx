@@ -76,15 +76,24 @@ export default function PlanDetail() {
   const budget = cv(plan, 'total_budget');
   const progress = budget > 0 ? Math.min(1, totals.paid / budget) : 0;
 
-  const updateItem = async (itemId: string, patch: any) => {
-    const items = plan.items.map((it: any) => it.id === itemId ? { ...it, ...patch } : it);
-    setPlan({ ...plan, items });
-    await api.updatePlan(plan.id, { items });
+  // Optimistic checklist edits roll back on failure: previously a rejected
+  // update left local state diverged from the server, and the edit was
+  // silently lost on the next load.
+  const persistItems = async (nextItems: any[]) => {
+    const snapshot = plan;
+    setPlan({ ...plan, items: nextItems });
+    try {
+      await api.updatePlan(plan.id, { items: nextItems });
+    } catch (cause: any) {
+      setPlan(snapshot);
+      Alert.alert(t('common.error'), cause?.message || t('common.error'));
+    }
   };
-  const removeItem = async (itemId: string) => {
-    const items = plan.items.filter((it: any) => it.id !== itemId);
-    setPlan({ ...plan, items });
-    await api.updatePlan(plan.id, { items });
+  const updateItem = (itemId: string, patch: any) => {
+    void persistItems(plan.items.map((it: any) => it.id === itemId ? { ...it, ...patch } : it));
+  };
+  const removeItem = (itemId: string) => {
+    void persistItems(plan.items.filter((it: any) => it.id !== itemId));
   };
   const addItem = async () => {
     if (!newItemLabel.trim()) return;
@@ -95,13 +104,15 @@ export default function PlanDetail() {
       paid: 0, done: false,
     }];
     setNewItemLabel(''); setNewItemAmount('');
-    setPlan({ ...plan, items });
-    await api.updatePlan(plan.id, { items });
+    await persistItems(items);
   };
   const deletePlan = () => {
     Alert.alert(t('plans.deleteTitle'), t('plans.deleteMessage'), [
-      { text: t('cancel'), style: 'cancel' },
-      { text: t('delete'), style: 'destructive', onPress: async () => { await api.deletePlan(plan.id); router.back(); } },
+      { text: t('common.cancel'), style: 'cancel' },
+      { text: t('common.delete'), style: 'destructive', onPress: async () => {
+        try { await api.deletePlan(plan.id); router.back(); }
+        catch (cause: any) { Alert.alert(t('common.error'), cause?.message || t('common.error')); }
+      } },
     ]);
   };
 

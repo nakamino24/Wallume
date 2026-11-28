@@ -23,7 +23,7 @@ export default function Transactions() {
   const { user } = useAuth();
   const router = useRouter();
   const { t } = useI18n();
-  const { transactions: recent, failed, refresh, retry, dismissFailed, remove: removeTransaction } = useTransactions();
+  const { transactions: recent, failed, error: storeError, refresh, retry, dismissFailed, remove: removeTransaction } = useTransactions();
   const { wallets } = useWallets();
 
   const [filter, setFilter] = useState<typeof TYPES[number]>('all');
@@ -146,7 +146,7 @@ export default function Transactions() {
           style={{ flexGrow: 0, flexShrink: 0 }}
           contentContainerStyle={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.xl, gap: spacing.sm, paddingVertical: spacing.md }}>
           {TYPES.map((f) => (
-            <Chip key={f} testID={`tx-filter-${f}`} label={f === 'all' ? t('common.all') ?? 'All' : t(`transactions.type.${f}`)} active={filter === f} onPress={() => setFilter(f)} />
+            <Chip key={f} testID={`tx-filter-${f}`} label={f === 'all' ? t('common.all') : t(`transactions.type.${f}`)} active={filter === f} onPress={() => setFilter(f)} />
           ))}
           {wallets.length > 0 && (
             <Chip
@@ -183,6 +183,15 @@ export default function Transactions() {
             <View style={{ gap: spacing.md, alignItems: 'center', paddingVertical: spacing.xl }}>
               <Body style={{ color: colors.error, textAlign: 'center' }}>{error}</Body>
               <TouchableOpacity onPress={reload} style={{ paddingVertical: 10, paddingHorizontal: spacing.lg, backgroundColor: colors.brandPrimary, borderRadius: 8 }}>
+                <Body style={{ color: colors.onBrand, fontFamily: font.textBold }}>{t('common.retry')}</Body>
+              </TouchableOpacity>
+            </View>
+          ) : !!storeError && !isFiltered ? (
+            // The unfiltered view renders the optimistic store; without this
+            // a failed sync rendered as a silent "no transactions" state.
+            <View style={{ gap: spacing.md, alignItems: 'center', paddingVertical: spacing.xl }}>
+              <Body style={{ color: colors.error, textAlign: 'center' }}>{storeError}</Body>
+              <TouchableOpacity onPress={refresh} style={{ paddingVertical: 10, paddingHorizontal: spacing.lg, backgroundColor: colors.brandPrimary, borderRadius: 8 }}>
                 <Body style={{ color: colors.onBrand, fontFamily: font.textBold }}>{t('common.retry')}</Body>
               </TouchableOpacity>
             </View>

@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { AppState } from 'react-native';
-import { api, getToken, setToken } from '@/src/api/client';
+import { api, getToken, setToken, onSessionExpired } from '@/src/api/client';
 import { clearTransactionsState } from '@/src/hooks/use-transactions';
 import { storage } from '@/src/utils/storage';
 
@@ -74,6 +74,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await refresh();
     })();
   }, [refresh]);
+
+  // A 401 mid-session (token expired, auth_version bumped, account deleted)
+  // previously left the app looping on failing requests with no way back to
+  // login. The client clears the stored token and notifies once per dead
+  // token; here the UI state follows.
+  useEffect(() => {
+    const unsubscribe = onSessionExpired(() => {
+      clearTransactionsState();
+      setUser(null);
+      setStatus('unauthenticated');
+      setLoading(false);
+    });
+    return unsubscribe;
+  }, []);
 
   // Retry when app returns to foreground if temporarily unavailable
   useEffect(() => {

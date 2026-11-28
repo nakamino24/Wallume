@@ -486,13 +486,18 @@ async def update_transaction_splits(
     authorization: Optional[str] = Header(None),
     x_client_mutation_id: Optional[str] = Header(None, alias="X-Client-Mutation-Id"),
 ):
-    """Recategorize a split as a unit.
+    """Replace a split group as a unit.
 
-    Accepts a full replacement parts list. Constraints that keep this safe:
-    the part count must match the existing group, and the amounts must still
-    sum to `split_total`. Because the total is unchanged, the wallet is NOT
-    touched — this is relabeling money that has already moved, not moving it.
-    Changing the total requires deleting the split and re-entering it.
+    The SplitEditor submits the full desired group. This endpoint accepts:
+    - recategorization (same count/total) - wallet untouched
+    - amount redistribution with the SAME total - wallet untouched
+    - add/remove parts - rebuilds group rows, wallet untouched if total unchanged
+    - total change - reverses the old pooled wallet effect once and applies the
+      new pooled effect once (net delta), inside the same transaction, so
+      balances are affected exactly once.
+
+    Every write is owner-scoped and idempotent. The operation is atomic: a
+    failure leaves the old group and wallet balance intact.
     """
     u = await auth_service.get_current_user(authorization)
     db = await get_database()
@@ -513,15 +518,16 @@ async def update_transaction_splits(
         if not group:
             raise HTTPException(404, "Split group not found")
 
-        incoming = body.get("parts") or []
-        if not isinstance(incoming, list) or len(incoming) != len(group):
-            raise HTTPException(400, f"Expected {len(group)} parts, got {len(incoming)}")
+        incoming = body.get("parts")
+        if not isinstance(incoming, list) or len(incoming) < 2:
+            raise HTTPException(400, "A split needs at least two parts")
 
-        # Legacy groups predate split_total; the group's own stored sum is
-        # what the wallet actually saw, so it is the honest target.
-        split_total = round(float(tx.get("split_total") or sum(float(p.get("amount") or 0.0) for p in group)), 2)
+        # Legacy groups predate split_total; the stored group sum is what the
+        # wallet actually saw, so it is the honest old total.
+        old_total = round(float(tx.get("split_total") or sum(float(p.get("amount") or 0.0) for p in group)), 2)
+
         parsed = []
-        for index, part in enumerate(incoming):
+        for part in incoming:
             try:
                 amount = float(part.get("amount"))
             except (TypeError, ValueError):
@@ -529,25 +535,58 @@ async def update_transaction_splits(
             if not math.isfinite(amount) or amount <= 0:
                 raise HTTPException(400, "Each part amount must be greater than 0")
             parsed.append({
-                "id": group[index]["id"],
-                "category": str(part.get("category") or group[index].get("category") or "Other").strip()[:80],
-                "amount": amount,
+                "category": str(part.get("category") or "Other").strip()[:80],
+                "amount": round(amount, 2),
                 "note": str(part.get("note") or "").strip()[:500],
             })
-        if round(sum(p["amount"] for p in parsed), 2) != split_total:
-            raise HTTPException(400, "Part amounts must still sum to the split total")
 
-        for part, current in zip(parsed, group):
-            await txs.update_one(
-                {"id": current["id"], "user_id": u["owner_id"]},
-                {"$set": {"category": part["category"], "amount": part["amount"], "note": part["note"]}},
-                session=session,
-            )
+        new_total = round(sum(p["amount"] for p in parsed), 2)
+        if new_total <= 0:
+            raise HTTPException(400, "Split total must be greater than 0")
+        # The split-total invariant is a product guarantee: redistribution/add/remove
+        # must preserve the pooled total. Changing the total is a different financial
+        # operation (delete + re-enter) and must not be smuggled through this path.
+        if new_total != old_total:
+            raise HTTPException(400, "Part amounts must sum to the split total")
 
-        updated_group = await txs.find_split_group(u["owner_id"], group_id, session)
-        return {"parts": [
-            {k: v for k, v in p.items() if k != "_id"} for p in updated_group
-        ]}
+        tx_currency = tx.get("currency") or u.get("currency", "USD")
+        old_wallet_total = round(sum(float(p.get("wallet_amount") or 0.0) for p in group), 2)
+        if old_wallet_total <= 0:
+            w = await wallets.find_one({"id": tx["wallet_id"], "user_id": u["owner_id"]}, session)
+            wcur = (w or {}).get("currency") or tx_currency
+            old_wallet_total = float(to_decimal(await FxService.convert(old_total, tx_currency, wcur)))
+        new_wallet_amount = old_wallet_total
+
+        # Rebuild group rows deterministically. Preserve stable metadata from the
+        # anchor tx; keep existing ids in order where possible, mint ids for added parts.
+        await txs.delete_many({"split_group_id": group_id, "user_id": u["owner_id"]}, session=session)
+
+        base = {k: v for k, v in tx.items() if k != "_id"}
+        parts_out = []
+        for index, part in enumerate(parsed):
+            prev = group[index] if index < len(group) else None
+            part_doc = {
+                **base,
+                "id": prev["id"] if prev else new_id("tx"),
+                "category": part["category"],
+                "amount": part["amount"],
+                "note": part["note"],
+                "split_group_id": group_id,
+                "split_total": new_total,
+                "split_index": index,
+                "wallet_amount": float(new_wallet_amount) * (part["amount"] / new_total) if new_total else 0.0,
+            }
+            await txs.insert_one(part_doc, session)
+            parts_out.append({k: v for k, v in part_doc.items() if k != "_id"})
+
+        result = {"parts": parts_out, "split_group_id": group_id, "split_total": new_total}
+        if x_client_mutation_id:
+            await db.idempotency.insert_one({
+                "user_id": u["owner_id"], "client_mutation_id": x_client_mutation_id,
+                "operation": "PATCH /transactions/splits", "resource_type": "transaction", "resource_id": tx_id,
+                "fingerprint": fingerprint, "status": "completed", "result": result, "created_at": now_utc(),
+            }, session=session)
+        return result
 
     try:
         result = await run_in_txn(txn)

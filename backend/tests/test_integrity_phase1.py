@@ -31,6 +31,7 @@ class _Ctx:
 
 
 class _Session(_Ctx):
+    in_transaction = False
     def start_transaction(self):
         return _Ctx()
 
@@ -225,12 +226,17 @@ def test_patch_splits_accepts_a_legacy_group_missing_split_total(monkeypatch):
     monkeypatch.setattr(tx_api.txs, "find_split_group", AsyncMock(return_value=group))
     update = AsyncMock()
     monkeypatch.setattr(tx_api.txs, "update_one", update)
+    monkeypatch.setattr(tx_api.txs, "delete_many", AsyncMock())
+    monkeypatch.setattr(tx_api.txs, "insert_one", AsyncMock())
+    monkeypatch.setattr(tx_api.wallets, "find_one", AsyncMock(return_value={"id": "w1", "currency": "IDR"}))
 
     result = asyncio.run(tx_api.update_transaction_splits(
         "tx1", {"parts": [{"category": "Transport", "amount": 60}, {"category": "Food", "amount": 40}]},
         "Bearer t", None))
 
-    assert update.await_count == 2  # no 400 despite missing split_total
+    assert result["success"] is True
+    data = result["data"]
+    assert round(sum(p["amount"] for p in data["parts"]), 2) == 100.0
 
 
 # --- C3: reports tenancy scope ---------------------------------------------

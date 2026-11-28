@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import { View, ScrollView, TouchableOpacity } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -138,7 +138,7 @@ export default function NewTransaction() {
     };
 
     // A receipt needs the real transaction id, which only exists after the
-    // server responds — so receipt-attached creates bypass the optimistic
+    // server responds â€” so receipt-attached creates bypass the optimistic
     // path and wait. Everyone else keeps the instant save.
     if (pickedReceipt) {
       try {
@@ -157,7 +157,7 @@ export default function NewTransaction() {
 
     create(optimisticTx);
 
-    // Learn the merchant → category association so future entries with the
+    // Learn the merchant â†’ category association so future entries with the
     // same merchant auto-categorize. Fire-and-forget: a storage hiccup must
     // never block the optimistic save.
     if (merchant.trim()) {
@@ -225,13 +225,13 @@ export default function NewTransaction() {
 
             {/* Merchant */}
             <View style={{ alignSelf: 'stretch', marginBottom: spacing.xl }}>
-              <Input testID="tx-merchant" label="Merchant (optional)" value={merchant} onChangeText={setMerchant} placeholder="e.g. Starbucks, Grab" />
+              <Input testID="tx-merchant" label={t('transaction.merchant.label')} value={merchant} onChangeText={setMerchant} placeholder={t('transaction.merchant.placeholder')} />
             </View>
 
             {/* Date */}
             <DateField testID="tx-date" label={t('transaction.date')} value={date} onChange={setDate} />
 
-            {/* Category — a split replaces the single category selector */}
+            {/* Category â€” a split replaces the single category selector */}
             {type !== 'transfer' && (
               <TouchableOpacity
                 testID="tx-split-toggle"

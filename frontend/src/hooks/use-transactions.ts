@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { api, generateMutationId } from '@/src/api/client';
+import { invalidateWalletsCache } from '@/src/hooks/use-wallets';
 import { captureError } from '@/src/lib/telemetry';
 
 type MutationType = 'create' | 'edit' | 'delete';
@@ -64,6 +65,10 @@ function mergeConfirmed(mutation: PendingMutation, transaction?: any) {
   if (mutation.type === 'delete') snapshot = snapshot.filter((tx) => tx.id !== resolveId(mutation));
   if (transaction) snapshot = [transaction, ...snapshot.filter((tx) => tx.id !== transaction.id && tx.id !== mutation.logicalResourceId)];
   publish({ ...store, serverSnapshot: snapshot, pending: store.pending.filter((item) => item.clientMutationId !== mutation.clientMutationId) });
+  // A transaction moved money; the cached wallet balances are now stale.
+  // Without this the Home tab showed pre-transaction balances until the
+  // Wallets tab happened to refresh.
+  invalidateWalletsCache();
 }
 function settleFailure(mutation: PendingMutation, cause: any) {
   // A failed create invalidates dependent local operations; later mutations on
@@ -80,6 +85,9 @@ function settleFailure(mutation: PendingMutation, cause: any) {
   // Report it: a failed write is the highest-severity event in a ledger app,
   // and the user-visible banner alone leaves the team blind to the rate.
   captureError(cause, { area: 'transactions', mutation: mutation.type });
+  // Whether the server applied the money is now unknown; a wallet refetch
+  // resolves the truth instead of guessing.
+  invalidateWalletsCache();
 }
 async function sendNext(logicalResourceId: string) {
   const mutation = store.pending.filter((item) => item.logicalResourceId === logicalResourceId && item.status === 'queued').sort((a, b) => a.sequence - b.sequence)[0];

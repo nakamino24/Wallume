@@ -333,10 +333,17 @@ function DebtsSection({ debts, currency, onAdd, onReload }: any) {
               await api.deleteDebt(d.id);
             }
             onReload();
-          } catch {}
+          } catch (cause: any) {
+            // "Mark paid" that fails silently leaves the user believing the
+            // debt is settled.
+            Alert.alert(t('common.error'), cause?.message || t('common.error'));
+          }
         },
       },
-      { text: t('common.delete'), style: 'destructive', onPress: async () => { await api.deleteDebt(d.id); onReload(); } },
+      { text: t('common.delete'), style: 'destructive', onPress: async () => {
+        try { await api.deleteDebt(d.id); onReload(); }
+        catch (cause: any) { Alert.alert(t('common.error'), cause?.message || t('common.error')); }
+      } },
     ]);
   };
   return (

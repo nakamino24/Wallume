@@ -9,6 +9,7 @@ const mockMe = jest.fn();
 jest.mock('@/src/api/client', () => ({
   getToken: (...a: any[]) => mockGetToken(...a),
   setToken: (...a: any[]) => mockSetToken(...a),
+  onSessionExpired: () => () => undefined,
   api: { me: (...a: any[]) => mockMe(...a) },
   BASE_URL: 'https://test',
 }));

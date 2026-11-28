@@ -40,6 +40,7 @@ export default function Home() {
   const { transactions: txs, failed, retry, dismissFailed, remove: removeTransaction } = useTransactions();
   const { wallets } = useWallets();
   const [upcoming, setUpcoming] = useState<any[]>([]);
+ const [billsError, setBillsError] = useState(false);
   const [recurring, setRecurring] = useState<any[]>([]);
   const [notifSettings, setNotifSettings] = useState<NotifSettings | null>(null);
   const [filter, setFilter] = useState<'all' | 'income' | 'expense' | 'transfer'>('all');
@@ -73,9 +74,11 @@ export default function Home() {
           .sort((a: any, b: any) => a.days_until - b.days_until)
           .slice(0, 3);
         setUpcoming(bills);
+        setBillsError(false);
       } catch {
-        setRecurring([]);
-        setUpcoming([]);
+        // A network failure must not read as "no bills due" — keep any
+        // previously loaded bills visible and flag the section stale.
+        setBillsError(true);
       }
     } catch (cause) {
       console.error('[Home] failed to load summary', cause);
@@ -468,6 +471,11 @@ export default function Home() {
                   <Body style={{ color: colors.brandPrimary, fontFamily: font.textBold }}>{t('home.seeAll')}</Body>
                 </TouchableOpacity>
               </View>
+              {billsError && (
+                <Body testID="home-bills-stale" muted style={{ fontSize: 12, marginBottom: spacing.sm }}>
+                  {t('home.billsStale')}
+                </Body>
+              )}
               <Card style={{ padding: 0 }}>
                 {upcoming.map((r, idx) => {
                   const overdue = r.days_until !== null && r.days_until < 0;

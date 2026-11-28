@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useMemo } from 'react';
+﻿import React, { useCallback, useState, useMemo } from 'react';
 import { ScrollView, TouchableOpacity, View, Alert, RefreshControl } from 'react-native';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -80,7 +80,9 @@ export default function WalletDetail() {
           try {
             await api.deleteTransaction(transaction.id);
             setTxs((prev) => prev.filter((x) => x.id !== transaction.id));
-          } catch {}
+          } catch (cause: any) {
+            Alert.alert(t('common.error'), cause?.message || t('common.error'));
+          }
         },
       },
     ]);
@@ -155,7 +157,7 @@ export default function WalletDetail() {
               </View>
               <MoneyValue value={wallet.converted_balance ?? (wallet.balance || 0)} currency={walletCur} privacy="balance" style={{ color: colors.onInverse, fontFamily: font.displayBold, fontSize: 32, marginTop: 4 }} />
               {wallet.currency && wallet.currency !== walletCur && (
-                <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}><MoneyValue value={wallet.balance || 0} currency={wallet.currency} privacy="balance" style={{ color: colors.onInverse, opacity: 0.7, fontSize: 12 }} /><Caption style={{ color: colors.onInverse, opacity: 0.7 }}> · {wallet.currency}</Caption></View>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}><MoneyValue value={wallet.balance || 0} currency={wallet.currency} privacy="balance" style={{ color: colors.onInverse, opacity: 0.7, fontSize: 12 }} /><Caption style={{ color: colors.onInverse, opacity: 0.7 }}> Â· {wallet.currency}</Caption></View>
               )}
             </Card>
           </View>
@@ -262,7 +264,7 @@ function ActivityRow({ tx, walletId, currency, last, onPress, onLongPress }: any
           <Body style={{ fontFamily: font.textMedium, fontSize: 14 }}>
             {walletActivityTitle(tx, walletId, t)}
           </Body>
-          {!!tx.note && <Caption muted style={{ marginTop: 1 }}>{tx.note.length > 30 ? tx.note.slice(0, 30) + '…' : tx.note}</Caption>}
+          {!!tx.note && <Caption muted style={{ marginTop: 1 }}>{tx.note.length > 30 ? tx.note.slice(0, 30) + 'â€¦' : tx.note}</Caption>}
         </View>
         <View style={{ alignItems: 'flex-end' }}>
           <MoneyValue value={direction === 'IN' ? displayAmount : -Math.abs(displayAmount)} currency={currency} style={{ fontFamily: font.displayBold, color, fontSize: 14 }} />

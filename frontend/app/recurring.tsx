@@ -61,8 +61,18 @@ export default function Recurring() {
       { text: t('common.cancel'), style: 'cancel' },
       { text: t('recurring.markPaidConfirm'), onPress: async () => {
         setMarkingId(id);
-        try { await api.markRecurringPaid(id); await load(); }
-        finally { setMarkingId(null); }
+        try {
+          await api.markRecurringPaid(id);
+          await load();
+        } catch (cause: any) {
+          // A failed mark-paid must be visible: the user believes the bill
+          // was paid and the wallet charged. 409 means another device just
+          // posted this occurrence — tell them to refresh rather than retry.
+          const message = cause?.status === 409
+            ? t('recurring.alreadyPosted')
+            : (cause?.message || t('common.error'));
+          Alert.alert(t('common.error'), message);
+        } finally { setMarkingId(null); }
       } },
     ]);
   };

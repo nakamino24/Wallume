@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+﻿import React, { useRef, useState } from 'react';
 import { View, Text, StyleSheet, Dimensions, ScrollView, TouchableOpacity, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -58,7 +58,12 @@ export default function Onboarding() {
   const next = async () => {
     if (isPaydayStep) {
       if (paydayDay >= 1 && paydayDay <= 31) {
-        try { await updateProfile({ payday_day: paydayDay, work_week: workWeek }); } catch {}
+        try {
+          await updateProfile({ payday_day: paydayDay, work_week: workWeek });
+        } catch {
+          Alert.alert(t('common.error'), t('onboarding.paydaySaveFailed'));
+          return;
+        }
       }
       await markDone();
       router.replace('/(tabs)/home');

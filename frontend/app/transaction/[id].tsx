@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import { View, ScrollView, TouchableOpacity } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
@@ -56,30 +56,42 @@ export default function EditTransaction() {
 
   // Split awareness: the list passes one part's params, but the whole group
   // must be editable as a unit. If the API confirms a group, the form switches
-  // to split mode — category/amount/wallet/type become read-only and a group
+  // to split mode â€” category/amount/wallet/type become read-only and a group
   // editor takes over (the backend enforces the same rules).
   const [splitInfo, setSplitInfo] = useState<{ total: number } | null>(null);
   const [splitParts, setSplitParts] = useState<{ key: string; category: string; amount: string }[]>([]);
   const [splitSaveErr, setSplitSaveErr] = useState('');
+  // A failed split lookup must never masquerade as "not a split": on a real
+  // split the single-transaction form looks accepted while the backend
+  // silently drops its amount/category changes. Status drives the UI.
+  const [splitStatus, setSplitStatus] = useState<'unknown' | 'single' | 'split' | 'error'>('unknown');
+  const [splitFetchNonce, setSplitFetchNonce] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    setSplitStatus('unknown');
     void (async () => {
       try {
         const result: any = await api.transactionSplits(params.id);
-        if (cancelled || !result?.parts?.length) return;
+        if (cancelled) return;
+        if (!result?.parts?.length) { setSplitStatus('single'); return; }
         setSplitInfo({ total: Number(result.split_total) || 0 });
         setSplitParts(result.parts.map((part: any, index: number) => ({
           key: 'sp' + index,
           category: part.category,
           amount: String(part.amount),
         })));
-      } catch {
-        // Not a split (or fetch failed) — normal single-transaction editing.
+        setSplitStatus('split');
+      } catch (cause: any) {
+        if (cancelled) return;
+        // 400 "Transaction is not part of a split" is the backend's
+        // definitive answer; anything else is an unknown state.
+        if (cause?.status === 400) setSplitStatus('single');
+        else setSplitStatus('error');
       }
     })();
     return () => { cancelled = true; };
-  }, [params.id]);
+  }, [params.id, splitFetchNonce]);
 
   const saveSplits = async () => {
     if (!splitInfo) return;
@@ -88,12 +100,33 @@ export default function EditTransaction() {
       category: part.category,
       amount: parseFloat(part.amount) || 0,
     }));
+    if (parts.length < 2) {
+      setSplitSaveErr(t('split.needsTwo'));
+      return;
+    }
     if (parts.some((part) => !Number.isFinite(part.amount) || part.amount <= 0)) {
+      setSplitSaveErr(t('split.mustBalance'));
+      return;
+    }
+    const sum = Math.round(parts.reduce((a, p) => a + p.amount, 0) * 100) / 100;
+    const target = Math.round(Number(splitInfo.total) * 100) / 100;
+    if (sum !== target) {
       setSplitSaveErr(t('split.mustBalance'));
       return;
     }
     setLoading(true);
     try {
+      // Stage 1: metadata. Date, merchant and note render editable in split
+      // mode and the backend permits exactly those keys on split parts via
+      // the single PATCH â€” previously this save path dropped them silently.
+      const meta: Record<string, unknown> = {};
+      if (merchant !== (params.merchant || '')) meta.merchant = merchant;
+      if (note !== (params.note || '')) meta.note = note;
+      if (date !== (params.date || todayLocalISO())) meta.date = date;
+      if (Object.keys(meta).length > 0) {
+        await api.updateTransaction(params.id, meta);
+      }
+      // Stage 2: the group relabel (per-part category + amount).
       await api.updateTransactionSplits(params.id, parts);
       invalidateTransactionsCache();
       router.back();
@@ -105,9 +138,11 @@ export default function EditTransaction() {
 
   const submit = async () => {
     if (loading) return;
-    // Split parts are metadata-only editable; the group editor has its own
-    // save path. Skip the single-transaction PATCH entirely.
-    if (splitInfo) { await saveSplits(); return; }
+    // Split status must be settled before any save: an unresolved lookup
+    // could route a real split through the single-transaction PATCH, whose
+    // amount/category changes are silently discarded server-side.
+    if (splitStatus === 'error' || splitStatus === 'unknown') { setSplitSaveErr(t('split.statusUnknown')); return; }
+    if (splitStatus === 'split') { await saveSplits(); return; }
     setErr('');
     const amt = parseFloat(amount);
     if (!amt || amt <= 0) { setErr(t('transaction.validation.amount')); return; }
@@ -117,7 +152,7 @@ export default function EditTransaction() {
     edit(params.id, {
         wallet_id: walletId,
         to_wallet_id: type === 'transfer' ? toWalletId : undefined,
-        type, amount: amt, category, merchant, note, date: date || undefined, currency: user?.currency || 'USD',
+        type, amount: amt, category, merchant, note, date: date || undefined,
       });
     router.back();
   };
@@ -127,7 +162,7 @@ export default function EditTransaction() {
   return (
     <FormLayout title={t('transaction.edit.title')} onBack={() => router.back()}>
       {/* Type selector */}
-            {!splitInfo && <View style={{ flexDirection: 'row', backgroundColor: colors.surface2, borderRadius: radius.md, padding: 4, marginBottom: spacing.xl }}>
+            {splitStatus === 'single' && <View style={{ flexDirection: 'row', backgroundColor: colors.surface2, borderRadius: radius.md, padding: 4, marginBottom: spacing.xl }}>
               {(['expense', 'income', 'transfer'] as const).map((txType) => (
                 <TouchableOpacity
                   key={txType}
@@ -155,9 +190,9 @@ export default function EditTransaction() {
               ))}
             </View>}
 
-            {/* Amount — hidden in split mode; the total is fixed by the group
+            {/* Amount â€” hidden in split mode; the total is fixed by the group
                 and per-part amounts are edited in the SplitEditor below. */}
-            {!splitInfo && (
+            {splitStatus === 'single' && (
             <View style={{ alignSelf: 'stretch', marginBottom: spacing.xl }}>
               <MoneyInput
                 testID="edit-tx-amount"
@@ -175,16 +210,16 @@ export default function EditTransaction() {
             {/* Date */}
             <DateField testID="edit-tx-date" label={t('transaction.date')} value={date} onChange={setDate} />
 
-            {/* Category — hidden in split mode; per-part categories live in
+            {/* Category â€” hidden in split mode; per-part categories live in
                 the SplitEditor. */}
-            {!splitInfo && <CategorySelector type={type} value={category} onChange={setCategory} testID="edit-tx" />}
+            {splitStatus === 'single' && <CategorySelector type={type} value={category} onChange={setCategory} testID="edit-tx" />}
 
             {/* Merchant */}
-            <Input testID="edit-tx-merchant" label="Merchant (optional)" value={merchant} onChangeText={setMerchant} placeholder="e.g. Starbucks, Grab" />
+            <Input testID="edit-tx-merchant" label={t('transaction.merchant.label')} value={merchant} onChangeText={setMerchant} placeholder={t('transaction.merchant.placeholder')} />
 
-            {/* Wallet — hidden in split mode; the group's wallet is fixed and
+            {/* Wallet â€” hidden in split mode; the group's wallet is fixed and
                 the backend rejects wallet changes on split parts. */}
-            {!splitInfo && (
+            {splitStatus === 'single' && (
             <>
             <Label style={{ marginTop: spacing.md }}>{t(type === 'transfer' ? 'transaction.wallet.from' : 'transaction.wallet')}</Label>
             {walletsLoading ? (
@@ -251,10 +286,34 @@ export default function EditTransaction() {
               />
             ) : null}
 
+            {splitStatus === 'error' && (
+              <View style={{ marginBottom: spacing.md, gap: spacing.sm }}>
+                <Body style={{ color: colors.error }}>{t('split.fetchFailed')}</Body>
+                <View style={{ flexDirection: 'row', gap: spacing.md }}>
+                  <View style={{ flex: 1 }}>
+                    <Button testID="split-retry-fetch" variant="secondary" label={t('common.retry')} onPress={() => setSplitFetchNonce((n) => n + 1)} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Button testID="split-edit-as-single" variant="secondary" label={t('split.editAsSingle')} onPress={() => setSplitStatus('single')} />
+                  </View>
+                </View>
+              </View>
+            )}
+
             {!!splitSaveErr && <Body style={{ color: colors.error, marginBottom: spacing.md }}>{splitSaveErr}</Body>}
             {!!err && <Body style={{ color: colors.error, marginBottom: spacing.md }}>{err}</Body>}
 
-            <Button testID="edit-tx-save" label={splitInfo ? t('split.saveGroup') : t('transaction.saveChanges')} onPress={submit} loading={loading} style={{ marginTop: spacing.md }} />
+            <Button
+              testID="edit-tx-save"
+              label={splitInfo ? t('split.saveGroup') : t('transaction.saveChanges')}
+              onPress={submit}
+              loading={loading}
+              // An unresolved split lookup must not be savable: saving now
+              // could route a real split through the single PATCH, whose
+              // amount/category changes are silently discarded server-side.
+              disabled={splitStatus === 'unknown' || splitStatus === 'error'}
+              style={{ marginTop: spacing.md }}
+            />
     </FormLayout>
   );
 }

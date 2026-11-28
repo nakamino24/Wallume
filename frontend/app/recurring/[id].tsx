@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+﻿import React, { useCallback, useRef, useState } from 'react';
 import { View, TouchableOpacity, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
@@ -73,7 +73,7 @@ export default function RecurringDetail() {
   };
 
   const onMarkPaid = () => {
-    // One in-flight payment at a time — the backend logs one transaction per
+    // One in-flight payment at a time â€” the backend logs one transaction per
     // call, so re-entry would double-charge the wallet.
     if (marking) return;
     sheetRef.current?.dismiss();
@@ -81,8 +81,15 @@ export default function RecurringDetail() {
       { text: t('common.cancel'), style: 'cancel' },
       { text: t('recurring.markPaidConfirm'), onPress: async () => {
         setMarking(true);
-        try { await api.markRecurringPaid(item.id); await load(); }
-        finally { setMarking(false); }
+        try {
+          await api.markRecurringPaid(item.id);
+          await load();
+        } catch (cause: any) {
+          const message = cause?.status === 409
+            ? t('recurring.alreadyPosted')
+            : (cause?.message || t('common.error'));
+          Alert.alert(t('common.error'), message);
+        } finally { setMarking(false); }
       } },
     ]);
   };
@@ -91,7 +98,10 @@ export default function RecurringDetail() {
     sheetRef.current?.dismiss();
     Alert.alert(t('recurring.detail.deleteTitle'), t('recurring.detail.deleteMessage', { name: item.name }), [
       { text: t('common.cancel'), style: 'cancel' },
-      { text: t('common.delete'), style: 'destructive', onPress: async () => { await api.deleteRecurring(item.id); router.back(); } },
+      { text: t('common.delete'), style: 'destructive', onPress: async () => {
+        try { await api.deleteRecurring(item.id); router.back(); }
+        catch (cause: any) { Alert.alert(t('common.error'), cause?.message || t('common.error')); }
+      } },
     ]);
   };
 
@@ -107,7 +117,7 @@ export default function RecurringDetail() {
         </View>
 
         <View style={{ padding: spacing.xl }}>
-          <Label>{systemCategoryLabel(item.category, t)} · {t(`recurring.frequency.${item.frequency}`)}</Label>
+          <Label>{systemCategoryLabel(item.category, t)} Â· {t(`recurring.frequency.${item.frequency}`)}</Label>
           <H1 style={{ marginTop: 4 }}>{item.name}</H1>
 
           <Card style={{ marginTop: spacing.lg }}>

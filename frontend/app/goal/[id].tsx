@@ -24,6 +24,7 @@ export default function GoalDetail() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [amt, setAmt] = useState('');
+  const [contributing, setContributing] = useState(false);
 
   const load = useCallback(async () => {
     setError('');
@@ -79,20 +80,34 @@ export default function GoalDetail() {
   const remaining = Math.max(0, target - saved);
 
   const contribute = async () => {
+    // Double-tap guard: two taps used to record two contributions.
+    if (contributing) return;
     const v = parseFloat(amt);
     if (!v || v <= 0) return;
+    setContributing(true);
     try {
       await api.contributeGoal(goal.id, v);
       setAmt('');
       load();
     } catch {
       Alert.alert(t('common.error'), t('goal.contributeFailed'));
+    } finally {
+      setContributing(false);
     }
   };
   const remove = () => {
     Alert.alert(t('goal.delete.title'), t('goal.delete.message'), [
       { text: t('common.cancel'), style: 'cancel' },
-      { text: t('common.delete'), style: 'destructive', onPress: async () => { await api.deleteGoal(goal.id); router.back(); } },
+      { text: t('common.delete'), style: 'destructive', onPress: async () => {
+        try {
+          await api.deleteGoal(goal.id);
+          router.back();
+        } catch {
+          // A failed delete must be visible, not a silent no-op that leaves
+          // the user believing the goal is gone.
+          Alert.alert(t('common.error'), t('common.error'));
+        }
+      } },
     ]);
   };
 
@@ -121,7 +136,7 @@ export default function GoalDetail() {
           <Card>
             <Label>{t('goal.addContribution')}</Label>
             <MoneyInput testID="goal-contribute-amt" currency={cur} value={amt} onChange={setAmt} placeholder="100" />
-            <Button testID="goal-contribute-btn" label={t('goal.add')} onPress={contribute} />
+            <Button testID="goal-contribute-btn" label={t('goal.add')} onPress={contribute} loading={contributing} />
           </Card>
 
           {goal.target_date && (

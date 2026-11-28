@@ -30,14 +30,25 @@ export default function NewDebt() {
     if (!name.trim()) { setErr(t('debt.validation.name')); return; }
     const p = parseFloat(principal);
     if (!p || p <= 0) { setErr(t('debt.validation.principal')); return; }
+    // Remaining, rate and payment accept an explicit value or fall back to a
+    // sane default — but a NEGATIVE input must be rejected, not sent as-is
+    // ("-5" is truthy, so `parseFloat(x) || p` passed it through).
+    const remRaw = parseFloat(remaining);
+    const remainingValue = Number.isFinite(remRaw) ? remRaw : p;
+    const rateValue = parseFloat(rate) || 0;
+    const monthlyValue = parseFloat(monthly) || 0;
+    if (remainingValue < 0 || rateValue < 0 || monthlyValue < 0) {
+      setErr(t('debt.validation.nonnegative'));
+      return;
+    }
     setLoading(true);
     try {
       await api.createDebt({
         name: name.trim(), kind,
         principal: p,
-        remaining: parseFloat(remaining) || p,
-        interest_rate: parseFloat(rate) || 0,
-        monthly_payment: parseFloat(monthly) || 0,
+        remaining: remainingValue,
+        interest_rate: rateValue,
+        monthly_payment: monthlyValue,
       });
       router.back();
     } catch { setErr(t('common.error')); }

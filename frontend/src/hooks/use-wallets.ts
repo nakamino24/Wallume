@@ -82,19 +82,3 @@ export function invalidateWalletsCache() {
   lastFetch = 0;
   inFlight = null;
 }
-
-export function applyOptimisticWalletEffect(walletId: string, toWalletId: string | undefined, type: string, amount: number) {
-  if (!cache) return;
-  const amt = Number(amount) || 0;
-  cache = cache.map((w) => {
-    if (w.id === walletId) {
-      const delta = type === 'income' ? amt : -amt;
-      return { ...w, balance: (Number(w.balance) || 0) + delta, converted_balance: undefined };
-    }
-    if (type === 'transfer' && w.id === toWalletId) {
-      return { ...w, balance: (Number(w.balance) || 0) + amt, converted_balance: undefined };
-    }
-    return w;
-  });
-  lastFetch = Date.now();
-}

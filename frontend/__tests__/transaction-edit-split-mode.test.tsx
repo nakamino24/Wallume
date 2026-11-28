@@ -79,7 +79,11 @@ jest.mock('@/src/components/ui', () => {
   return {
     Body: P, Label: P, Title: P, Caption: P, Muted: P,
     Button: (props: any) => (
-      <TouchableOpacity testID={props.testID} onPress={props.onPress} disabled={props.loading}>
+      <TouchableOpacity
+        testID={props.testID}
+        onPress={props.onPress}
+        disabled={props.disabled ?? props.loading}
+        accessibilityState={{ disabled: !!(props.disabled ?? props.loading) }}>
         <Text>{props.label}</Text>
       </TouchableOpacity>
     ),
@@ -169,8 +173,9 @@ describe('EditTransaction split mode', () => {
     expect(getByTestId('split-part-1')).toBeTruthy();
   });
 
-  it('shows the normal single-transaction form when the transaction is not a split', async () => {
-    mockApi.transactionSplits.mockRejectedValue(new Error('not a split'));
+  it('shows the normal single-transaction form when the backend confirms not-a-split', async () => {
+    // The backend's definitive answer is a 400 "not part of a split".
+    mockApi.transactionSplits.mockRejectedValue({ status: 400, message: 'Transaction is not part of a split' });
 
     const { getByTestId, queryByTestId } = render(<EditTransaction />);
 
@@ -179,6 +184,26 @@ describe('EditTransaction split mode', () => {
     expect(getByTestId('edit-tx')).toBeTruthy();
     expect(getByTestId('edit-wallet-from-w1')).toBeTruthy();
     expect(queryByTestId('split-editor')).toBeNull();
+  });
+
+  it('shows an explicit error state with retry when the split lookup fails', async () => {
+    // A network failure must NOT look like "not a split": the save button
+    // stays gated until the user retries or explicitly chooses single mode.
+    mockApi.transactionSplits.mockRejectedValue(new Error('Network failure'));
+
+    const { getByTestId, queryByTestId } = render(<EditTransaction />);
+
+    await waitFor(() => expect(getByTestId('split-retry-fetch')).toBeTruthy());
+
+    expect(queryByTestId('edit-tx-amount')).toBeNull();
+    expect(queryByTestId('split-editor')).toBeNull();
+    // Save is disabled in the unresolved state.
+    expect(getByTestId('edit-tx-save').props.accessibilityState.disabled).toBe(true);
+
+    // Choosing single mode explicitly unlocks the normal form.
+    fireEvent.press(getByTestId('split-edit-as-single'));
+    await waitFor(() => expect(getByTestId('edit-tx-amount')).toBeTruthy());
+    expect(getByTestId('edit-tx-save').props.accessibilityState.disabled).toBe(false);
   });
 
   it('routes the save through the group endpoint in split mode', async () => {

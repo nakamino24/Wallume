@@ -61,6 +61,40 @@ export function generateMutationId(): string {
   return `cm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+// --- Session expiry (401 on an authenticated endpoint) ----------------------
+//
+// A dead token (expiry, auth_version bump, account deletion) previously left
+// the app in a permanent silent-failure loop: every request 401'd and no
+// screen ever routed back to login. Subscribers are notified once per dead
+// token so the AuthProvider can clear the session state.
+
+type SessionExpiredListener = () => void;
+const sessionExpiredListeners = new Set<SessionExpiredListener>();
+
+export function onSessionExpired(listener: SessionExpiredListener): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => { sessionExpiredListeners.delete(listener); };
+}
+
+let notifyingSessionExpired = false;
+
+async function handleSessionExpired() {
+  if (notifyingSessionExpired) return;
+  notifyingSessionExpired = true;
+  try {
+    await setToken(null);
+    for (const listener of sessionExpiredListeners) {
+      try { listener(); } catch {}
+    }
+  } finally {
+    notifyingSessionExpired = false;
+  }
+}
+
+function isAuthPath(path: string): boolean {
+  return path.startsWith('/auth/') || path.startsWith('/password-reset');
+}
+
 async function req(path: string, opts: RequestInit = {}) {
   const token = await getToken();
   const headers: Record<string, string> = {
@@ -71,6 +105,13 @@ async function req(path: string, opts: RequestInit = {}) {
   const url = `${BASE.replace(/\/$/, '')}/api${path}`;
   const res = await fetch(url, { ...opts, headers });
   if (!res.ok) {
+    // 401 on an authenticated endpoint means the token is dead — clear the
+    // session so the app routes to login instead of looping. Auth endpoints
+    // are excluded: a 401 from login/password-reset is an expected
+    // credential error, not a session event.
+    if (res.status === 401 && !isAuthPath(path)) {
+      void handleSessionExpired();
+    }
     let msg = `Request failed (${res.status})`;
     let detail: any = null;
     try {

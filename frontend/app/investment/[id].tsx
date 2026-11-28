@@ -9,7 +9,7 @@ import { useTheme } from '@/src/theme/ThemeProvider';
 import { useAuth } from '@/src/auth/AuthProvider';
 import { spacing, font, cv } from '@/src/theme/tokens';
 import { api } from '@/src/api/client';
-import { Screen, Card, H1, Body, Label, Divider } from '@/src/components/ui';
+import { Screen, Card, H1, Body, Label, Divider, Button } from '@/src/components/ui';
 import { computeInvestmentMetrics, kindLabel, quantitySummary, type InvestmentDoc } from '@/src/lib/investmentKinds';
 import { MoneyValue } from '@/src/components/MoneyValue';
 import { useI18n } from '@/src/lib/I18nProvider';
@@ -22,17 +22,25 @@ export default function InvestmentDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [inv, setInv] = useState<InvestmentDoc | null>(null);
   const [portfolioTotal, setPortfolioTotal] = useState(0);
+  const [loadError, setLoadError] = useState('');
   const sheetRef = useRef<BottomSheetModal>(null);
   const cur = user?.currency || 'USD';
 
   const load = useCallback(async () => {
-    const r = await api.investments();
-    const all: InvestmentDoc[] = r.investments || [];
-    const found = all.find((i) => i.id === id) || null;
-    setInv(found);
-    const total = all.reduce((sum, i) => sum + computeInvestmentMetrics(i).value, 0);
-    setPortfolioTotal(total);
-  }, [id]);
+    // Without try/catch a network failure left inv null and rendered a blank
+    // screen indistinguishable from "not found".
+    setLoadError('');
+    try {
+      const r = await api.investments();
+      const all: InvestmentDoc[] = r.investments || [];
+      const found = all.find((i) => i.id === id) || null;
+      setInv(found);
+      const total = all.reduce((sum, i) => sum + computeInvestmentMetrics(i).value, 0);
+      setPortfolioTotal(total);
+    } catch (cause: any) {
+      setLoadError(cause?.message || t('common.error'));
+    }
+  }, [id, t]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   if (!inv) {
@@ -41,6 +49,11 @@ export default function InvestmentDetail() {
         <SafeAreaView style={{ flex: 1 }} edges={['top']}>
           <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.xl, paddingTop: spacing.md }}>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel={t('navigation.back')} hitSlop={10} onPress={() => router.back()}><Ionicons name="chevron-back" size={24} color={colors.onSurface} /></TouchableOpacity>
+          </View>
+          <View style={{ padding: spacing.xl, gap: spacing.md }}>
+            {!!loadError && <Body style={{ color: colors.error }}>{loadError}</Body>}
+            <Body muted>{loadError ? t('common.error') : t('goal.notFound')}</Body>
+            <Button label={t('common.retry')} onPress={load} />
           </View>
         </SafeAreaView>
       </Screen>

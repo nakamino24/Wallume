@@ -38,8 +38,14 @@ export default function Wallets() {
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await refresh();
-    setRefreshing(false);
+    try {
+      await refresh();
+    } catch {
+      // refresh() rethrows after surfacing the inline error; without this
+      // catch the RefreshControl spinner hangs forever.
+    } finally {
+      setRefreshing(false);
+    }
   }, [refresh]);
 
   const cur = user?.currency || 'USD';

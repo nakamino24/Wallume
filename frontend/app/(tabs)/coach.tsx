@@ -12,7 +12,7 @@ import { Screen, H1, H2, Body, Button } from '@/src/components/ui';
 import { CoachMarkdown } from '@/src/components/CoachMarkdown';
 import { useI18n } from '@/src/lib/I18nProvider';
 
-type Msg = { id: string; role: 'user' | 'assistant'; text: string; pending?: boolean };
+type Msg = { id: string; role: 'user' | 'assistant'; text: string; pending?: boolean; partial?: boolean };
 type Session = { session_id: string; title: string; message_count: number; last_at?: string };
 
 // A new conversation gets a fresh id. Previously this was the literal
@@ -56,6 +56,9 @@ export default function Coach() {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
+  // Last message handed to send(), kept so a failed or partial turn can be
+  // resent with one tap instead of retyping it (input clears before send).
+  const lastSentRef = useRef('');
 
   const loadHistory = useCallback(async () => {
     setHistoryError('');
@@ -129,6 +132,7 @@ export default function Coach() {
     if (!msg || sending) return;
     setInput('');
     setSending(true);
+    lastSentRef.current = msg;
 
     const userMsg: Msg = { id: `u${Date.now()}`, role: 'user', text: msg };
     const aiMsgId = `a${Date.now()}`;
@@ -177,6 +181,12 @@ export default function Coach() {
           }
         }
         if (!acc && streamErr) throw new Error(streamErr);
+        if (acc && streamErr) {
+          // A mid-stream failure leaves a half-answer that must not read as
+          // complete: flag it and offer a one-tap resend.
+          setMessages((m) => m.map((mm) => mm.id === aiMsgId ? { ...mm, pending: false, partial: true } : mm));
+          return;
+        }
         if (!acc) {
           setMessages((m) => m.map((mm) => mm.id === aiMsgId ? { ...mm, text: t('coach.emptyResponse'), pending: false } : mm));
         }
@@ -323,7 +333,21 @@ export default function Coach() {
                   {m.pending && !m.text ? (
                     <TypingDots color={colors.brandPrimary} />
                   ) : m.role === 'assistant' ? (
-                    <CoachMarkdown isUser={false}>{m.text}</CoachMarkdown>
+                    <>
+                      <CoachMarkdown isUser={false}>{m.text}</CoachMarkdown>
+                      {m.partial && (
+                        <TouchableOpacity
+                          testID="coach-resend"
+                          accessibilityRole="button"
+                          accessibilityLabel={t('coach.resend')}
+                          onPress={() => { if (lastSentRef.current) void send(lastSentRef.current); }}
+                          style={{ marginTop: spacing.sm, alignSelf: 'flex-start', paddingVertical: 4, paddingHorizontal: 8, borderRadius: 8, backgroundColor: colors.surface3 }}>
+                          <Body style={{ fontSize: 12, color: colors.brandPrimary, fontFamily: font.textBold }}>
+                            {t('coach.partialHint')}
+                          </Body>
+                        </TouchableOpacity>
+                      )}
+                    </>
                   ) : (
                     <Body style={{ color: colors.onBrand, lineHeight: 20 }}>{m.text}</Body>
                   )}
