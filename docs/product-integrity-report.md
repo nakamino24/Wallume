@@ -1,8 +1,8 @@
 # Wallume Product Integrity Audit Report
 
 Branch: `fix/product-integrity`  
-HEAD audited: `27af57c` baseline context; fixes landed as commits `4a061f5`, `c812373`, `36c1bcc`, `f81f059`, `8c142e7` on `fix/product-integrity` (pushed).  
 Date: 2026-11-28  
+Phase status: **code-complete for automated/static verification; runtime E2E/manual matrix pending final sign-off**.  
 Scope: static code audit + targeted fixes + automated gates. No production deploy, no merge to `main`, no data migration executed.
 
 ## Verification Gates
@@ -87,8 +87,14 @@ These are **not** claimed complete by this pass:
 - Backend: `backend/app/api/transactions.py`, `backend/app/api/coach.py`, split/integrity tests.
 - Frontend: split edit/status/save, auth/session expiry, transaction store wallet invalidation, confirm utility, profile/signup/onboarding/wallet/budget/goal/investment/recurring/plan/debt/home/transactions/reports/import screens, i18n.
 
+## Verification Summary
+
+- **Automated gates (final):** backend `324 passed, 75 skipped, 1 warning, 3 subtests passed`; frontend `tsc --noEmit` clean; frontend Jest `39 suites, 342 tests passed`.
+- **Code audit completed:** mutation screens inventoried; create/edit/delete/mark-paid/contribute flows checked for loading guards, error surfacing, cache invalidation, and confirmed navigation; split/transfer/recurring/goal/wallet money paths covered by targeted backend tests.
+- **Runtime E2E/manual sign-off still required before merge:** auth/password recovery, create/edit/delete tx (single/split/transfer), recurring mark-paid, wallet CRUD, goal contribute, import, receipts, budgets/goals/plans/debts/investments/assets settings flows, post-nav refetch, optimistic rollback, idempotency/duplicate-submit, and legacy-data compatibility on real devices/network conditions.
+
 ## Release / Safety Notes
 
 - No secrets added. No authz weakened. No migrations executed.
 - Financial behavior changes were limited to integrity fixes; split-total change via PATCH is explicitly rejected to preserve the stated invariant.
-- Before merge: rerun full frontend Jest after the final small commits, run E2E smoke on auth, create/edit/delete tx (single/split/transfer), recurring mark-paid, wallet create/edit/delete, goal contribute, and import.
+- Do not merge without the runtime E2E/manual matrix above.
