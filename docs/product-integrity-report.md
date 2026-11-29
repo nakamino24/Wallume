@@ -70,12 +70,15 @@ Scope: static code audit + targeted fixes + automated gates. No production deplo
 These are **not** claimed complete by this pass:
 
 - **Exhaustive feature-by-feature E2E/manual audit** across every screen, network failure, and device state for: auth/password recovery, transfers, wallets, budgets, goals, plans, debts, investments, assets, recurring, receipts, AI Coach, localization, and all settings flows.
-- **Post-mutation refetch correctness** after navigation/reopen for every screen (many screens use `useFocusEffect` reload; not all were runtime-verified).`n- **Plan detail amount edits** now commit on blur (not per keystroke) with sequence-guarded rollback; blur-before-navigate can still lose an uncommitted in-field edit.`n- **Debt planner** now loads on focus and explicit apply, not on every extra-payment keystroke.
+- **Post-mutation refetch correctness** after navigation/reopen for every screen (many screens use `useFocusEffect` reload; not all were runtime-verified).
+- **Plan detail amount edits** now commit on blur (not per keystroke) with sequence-guarded rollback; blur-before-navigate can still lose an uncommitted in-field edit.
+- **Debt planner** now loads on focus and explicit apply, not on every extra-payment keystroke.
 - **Optimistic rollback completeness** for every mutation path (fixed where found; not exhaustively proven).
-- **Duplicate request/idempotency** coverage across all mutation endpoints (key money paths covered; full matrix not produced).
+- **Duplicate request/idempotency** coverage across all mutation endpoints (key money paths covered; create/edit forms have loading guards; full backend/client matrix not produced).
 - **Legacy data compatibility** beyond covered split/wallet-amount cases.
-- **Receipts end-to-end** (UI renders attachments; no dedicated receipt integrity fix in this pass).
-- **Transfers** were not given a dedicated new integrity patch in this pass; they rely on existing behavior and earlier tests.`n- **Create/edit forms** now surface API error messages where previously generic; wallet create/edit/delete invalidate wallets cache; signup maps duplicate/rate-limit/network/server errors.
+- **Receipts end-to-end**: upload/create failure path now avoids duplicate-create, but no dedicated receipt E2E was added.
+- **Transfers** were not given a dedicated new integrity patch in this pass; they rely on existing behavior and earlier tests.
+- **Create/edit forms** now surface API error messages where previously generic; wallet create/edit/delete invalidate wallets cache; signup maps duplicate/rate-limit/network/server errors.
 - **Password recovery** screens were reviewed statically; no new automated E2E added.
 - **Migrations**: none run. Any schema/data migration requires backup, read-only audit, dry run, impact report, rollback strategy, and explicit authorization.
 
