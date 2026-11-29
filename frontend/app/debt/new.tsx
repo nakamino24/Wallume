@@ -26,6 +26,7 @@ export default function NewDebt() {
   const [err, setErr] = useState('');
 
   const submit = async () => {
+    if (loading) return;
     setErr('');
     if (!name.trim()) { setErr(t('debt.validation.name')); return; }
     const p = parseFloat(principal);

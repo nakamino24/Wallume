@@ -29,6 +29,7 @@ export default function NewPlan() {
   const [err, setErr] = useState('');
 
   const submit = async () => {
+    if (loading) return;
     setErr('');
     if (!name.trim()) { setErr(t('plan.form.validation.name')); return; }
     const b = parseFloat(budget);

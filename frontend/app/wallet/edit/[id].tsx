@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { View, ScrollView, TouchableOpacity } from 'react-native';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -55,6 +55,7 @@ export default function EditWallet() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const submit = async () => {
+    if (loading) return;
     setErr('');
     if (!name.trim()) { setErr(t('wallet.form.validation.name')); return; }
     if (balance.trim() === '') { setErr(t('wallet.form.validation.balance')); return; }

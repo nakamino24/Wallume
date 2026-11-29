@@ -26,6 +26,7 @@ export default function NewWallet() {
   const [err, setErr] = useState('');
 
   const submit = async () => {
+    if (loading) return;
     setErr('');
     if (!name.trim()) { setErr(t('wallet.form.validation.name')); return; }
     setLoading(true);

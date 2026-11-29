@@ -25,6 +25,7 @@ export default function NewAsset() {
   const [err, setErr] = useState('');
 
   const submit = async () => {
+    if (loading) return;
     setErr('');
     if (!name.trim()) { setErr(t('asset.validation.name')); return; }
     const v = parseFloat(value);

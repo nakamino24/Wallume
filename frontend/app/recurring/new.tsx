@@ -53,6 +53,7 @@ export default function RecurringForm() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const submit = async () => {
+    if (loading) return;
     setErr('');
     const amt = parseFloat(amount);
     if (!name.trim()) { setErr(t('recurring.validation.name')); return; }

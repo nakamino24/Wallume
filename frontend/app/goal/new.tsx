@@ -26,6 +26,7 @@ export default function NewGoal() {
   const [err, setErr] = useState('');
 
   const submit = async () => {
+    if (loading) return;
     setErr('');
     if (!name.trim()) { setErr(t('goal.validation.name')); return; }
     const targetAmount = parseFloat(target);

@@ -57,6 +57,7 @@ export default function InvestmentForm() {
         : { quantity: t('investment.quantity.shares', { value: '' }).trim(), avgCost: t('investment.avgCost'), price: t('investment.currentPrice') };
 
   const submit = async () => {
+    if (loading) return;
     setErr('');
     if (!name.trim()) { setErr(t('investment.validation.name')); return; }
 

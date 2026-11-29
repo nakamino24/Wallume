@@ -106,6 +106,7 @@ export default function NewTransaction() {
 
 
   const submit = async () => {
+    if (loading) return;
     // Optimistic enqueue is synchronous, but a rapid double tap would still
     // enqueue two transactions; navigate-first means the guard also prevents
     // a second push while the screen is animating away.

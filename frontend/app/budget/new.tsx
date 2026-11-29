@@ -32,6 +32,7 @@ export default function BudgetForm() {
   const [err, setErr] = useState('');
 
   const submit = async () => {
+    if (loading) return;
     setErr('');
     const amt = parseFloat(amount);
     if (!amt || amt <= 0) { setErr(t('transaction.validation.amount')); return; }
