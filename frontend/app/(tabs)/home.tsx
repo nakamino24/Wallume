@@ -110,7 +110,9 @@ export default function Home() {
         onPress: async () => {
           try {
             removeTransaction(transaction.id);
-          } catch {}
+          } catch (cause: any) {
+            Alert.alert(t('common.error'), cause?.message || t('common.error'));
+          }
         },
       },
     ]);
