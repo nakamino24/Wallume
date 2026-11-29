@@ -113,11 +113,11 @@ export default function Coach() {
         onPress: async () => {
           try {
             await api.deleteCoachSession(id);
-          } catch {
-            // Deleting locally is still better than leaving a vanished thread.
+            setSessions((prev) => prev.filter((s) => s.session_id !== id));
+            if (id === sessionId) startNewSession();
+          } catch (cause: any) {
+            Alert.alert(t('common.error'), cause?.message || t('coach.deleteFailed'));
           }
-          setSessions((prev) => prev.filter((s) => s.session_id !== id));
-          if (id === sessionId) startNewSession();
         },
       },
     ]);

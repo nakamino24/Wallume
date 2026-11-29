@@ -473,6 +473,6 @@ export function InvestmentsSection({ investments, currency, onAdd }: any) {
 function confirmDialog(msg: string, onOk: () => Promise<void>) {
   Alert.alert(msg, undefined, [
     { text: t('common.cancel'), style: 'cancel' },
-    { text: t('common.delete'), style: 'destructive', onPress: () => { onOk(); } },
+    { text: t('common.delete'), style: 'destructive', onPress: () => { void onOk().catch((cause: any) => { Alert.alert(t('common.error'), cause?.message || t('common.error')); }); } },
   ]);
 }
