@@ -1,5 +1,5 @@
-﻿import React, { useEffect, useState } from 'react';
-import { View, ScrollView, TouchableOpacity } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, ScrollView, TouchableOpacity, Alert } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
@@ -141,15 +141,28 @@ export default function NewTransaction() {
     // server responds â€” so receipt-attached creates bypass the optimistic
     // path and wait. Everyone else keeps the instant save.
     if (pickedReceipt) {
+      let createdId: string | null = null;
       try {
         const result: any = await api.createTransaction(optimisticTx);
-        const realId = result?.transaction?.id;
-        if (!realId) throw new Error(t('receipt.uploadFailed'));
-        await api.uploadReceipt(realId, pickedReceipt);
+        createdId = result?.transaction?.id || null;
+        if (!createdId) throw new Error(t('receipt.uploadFailed'));
+        await api.uploadReceipt(createdId, pickedReceipt);
         invalidateTransactionsCache();
         router.back();
       } catch (cause: any) {
-        setErr(cause?.message || t('common.error'));
+        if (createdId) {
+          // Transaction exists but receipt upload failed; do not leave the form
+          // submittable again or the user will create a duplicate.
+          invalidateTransactionsCache();
+          setPickedReceipt(null);
+          setLoading(false);
+          Alert.alert(t('common.error'), t('receipt.uploadFailedAfterCreate'), [
+            { text: t('common.ok'), onPress: () => router.back() },
+          ]);
+          return;
+        } else {
+          setErr(cause?.message || t('common.error'));
+        }
         setLoading(false);
       }
       return;
